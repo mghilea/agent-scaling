@@ -1,0 +1,3 @@
+--benchmark cooperbench --subset flash --edit-tools --max-turns 200 --context-total 131072 --offset 0 --limit 1 --repair-calls --tag owsmoke
+--benchmark cooperbench --subset flash --topology agent-driven --comm none --wal-level L6 --context-total 131072 --offset 0 --limit 1 --repair-calls --tag owsmoke
+--benchmark cooperbench --subset flash --topology agent-driven --comm none --wal-level L7 --seq-reverse --context-total 131072 --offset 0 --limit 1 --repair-calls --tag owsmoke

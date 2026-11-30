@@ -14,7 +14,7 @@
 # In a second terminal on the same node, re-sourcing it just restores the environment.
 # /scratch deletes files more than two weeks old but leaves their directories, so each step checks the
 # files it needs rather than the directory, and redoes the step if any are gone.
-# Overrides: PORT (default 8000), TP (tensor-parallel size, default = GPUs allocated),
+# Overrides: PORT (default 8000), TP (tensor-parallel size, default = GPUs allocated), VLLM_NOWAIT (start vLLM, don't wait),
 # VLLM_VERSION (default 0.30.0, the version first tested on Neuronic), VLLM_LOG (log path),
 # VLLM_GPU_UTIL (share of GPU memory for the model, default 0.9, or 0.7 with BROWSECOMP).
 # BROWSECOMP=1 also sets up BrowseComp-Plus (agent.py --benchmark browsecomp): its documents, search index and
@@ -169,6 +169,9 @@ _agent_setup() {
                 --enable-auto-tool-choice --tool-call-parser "$parser" "${extra[@]}" >| "$log" 2>&1 &
             pid=$!
         fi
+        if [[ -n "$VLLM_NOWAIT" ]]; then  # several servers in one job (suite.sbatch SERVERS=N): the job waits for all
+            echo "    started (pid $pid); not waiting for it (VLLM_NOWAIT)"
+        else
         local start=$SECONDS
         echo -n "    waiting for the server"
         until curl -sf "localhost:$port/health" >/dev/null; do
@@ -187,6 +190,7 @@ _agent_setup() {
             echo -n "."
         done
         echo " ready ($(( SECONDS - start ))s)"
+        fi
     fi
 
     if [[ -n "$BROWSECOMP" ]]; then

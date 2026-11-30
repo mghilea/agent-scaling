@@ -51,6 +51,12 @@ TEAM_TEXT = """You are {me}, one of {n} agents working in this repository at the
 {channels}
 
 When your feature is done, reply with a short summary of what you changed, without calling a tool. The work ends when all of you have stopped."""
+# --wal-level L7: the same team, taking turns (one agent at a time, in a fixed order), so nothing runs concurrently
+TEAM_TEXT_SEQ = """You are {me}, one of {n} agents working in this repository one after another, in this order: {order}. Each of you implements a different feature: yours is the one in the task. You all work on the same files: you start from the repository as the agents before you left it, and the agents after you start from yours. When you are all done, every feature's tests run on the final repository, so a change that breaks a teammate's feature fails the task as much as one that breaks yours. Nobody has assigned files or a plan: decide for yourself how to get your feature done.
+
+{channels}
+
+When your feature is done, reply with a short summary of what you changed, without calling a tool: the next agent starts then. The work ends when all of you have stopped."""
 NO_CHANNELS = "You have no way to contact your teammates; you can only see their changes in the files."
 NO_CHANNELS_WAL = ("Apart from the write-ahead log below, you have no way to contact your teammates; you can only see "
                    "their changes in the files.")
@@ -120,10 +126,15 @@ def _schema(name, description, params, required):
 
 
 class Team:
-    def __init__(self, task, make_agent, run_dir, level=None, claim_ttl=CLAIM_TTL, max_turns=100):
+    def __init__(self, task, make_agent, run_dir, level=None, claim_ttl=CLAIM_TTL, max_turns=100, sequential=False,
+                 reverse=False):
         self.t0 = wal2.now()
         self.task, self.features = task, list(task["features"])
         self.ids = [f"agent_{i}" for i in range(1, len(self.features) + 1)]
+        # sequential (L7): the agents take turns in this order, each starting once the one before has stopped
+        self.sequential = sequential
+        self.order = list(reversed(self.ids)) if reverse else list(self.ids)
+        self.any_expired = False
         self.feature_of = dict(zip(self.ids, self.features))
         self.events, self._ev_lock = [], threading.Lock()
         self.expired = False
@@ -155,9 +166,14 @@ class Team:
                 **cb.edit_tools(self.ws, me, gate=self.gate)}
             if self.log:
                 tools.update(self._wal_tools(me))
-            prompt = cb.EDIT_PROMPT + "\n\n" + TEAM_TEXT.format(
-                me=me, n=len(self.ids), others=", ".join(a for a in self.ids if a != me), channels=channels)
-            self.agents[me] = make_agent(name=me, tools=tools, system_prompt=prompt, team_size=len(self.ids))
+            team_text = (TEAM_TEXT_SEQ.format(me=me, n=len(self.ids), order=", then ".join(self.order), channels=channels)
+                         if self.sequential else
+                         TEAM_TEXT.format(me=me, n=len(self.ids), others=", ".join(a for a in self.ids if a != me),
+                                          channels=channels))
+            prompt = cb.EDIT_PROMPT + "\n\n" + team_text
+            # server: with one model server per agent (agent.py --base-urls), agent_i uses the i-th
+            self.agents[me] = make_agent(name=me, tools=tools, system_prompt=prompt, team_size=len(self.ids),
+                                         server=self.ids.index(me))
             self.agents[me].max_turns = max_turns
 
     def event(self, agent, kind, **data):
@@ -288,6 +304,8 @@ class Team:
 
     def run(self):
         results = {}
+        if self.sequential:
+            return self._run_in_turn(results)
         threads = [threading.Thread(target=self._agent, args=(me, results), daemon=True) for me in self.ids]
         for th in threads:
             th.start()
@@ -299,6 +317,28 @@ class Team:
             if wal2.now() - self.t0 > TIME_LIMIT + 900:  # an agent stuck in a model call: score without it
                 break
         try:
+            return self.result(results)
+        finally:
+            self.ws.remove()
+
+    def _run_in_turn(self, results):
+        """L7: one agent at a time, in self.order; each gets the team's time limit for its own turn. An agent stuck in
+        a model call past the limit ends the task (the next one would no longer be alone)."""
+        try:
+            for me in self.order:
+                start = wal2.now()
+                self.expired = False
+                th = threading.Thread(target=self._agent, args=(me, results), daemon=True)
+                th.start()
+                while th.is_alive():
+                    th.join(timeout=5)
+                    if wal2.now() - start > TIME_LIMIT:
+                        self.expired = self.any_expired = True
+                    if wal2.now() - start > TIME_LIMIT + 900:
+                        break
+                if th.is_alive():
+                    break
+            self.expired = self.any_expired
             return self.result(results)
         finally:
             self.ws.remove()
@@ -342,6 +382,8 @@ class Team:
         comm.update(wal2.team_concurrency(self.events, bool(self.log), lambda e: e["kind"] == "edit" and e["ok"]))
         comm["agent_stops"] = {a: (results.get(a) or {}).get("stop") for a in self.ids}
         comm["unmade_reminded"] = sum(e["kind"] == "unmade_reminder" for e in self.events)
+        comm["sequential"], comm["order"] = self.sequential, self.order
+        comm["model_seconds"] = {a: round(ag.stats.get("model_seconds", 0), 1) for a, ag in self.agents.items()}
         limits = {getattr(a, "context_limit", None) for a in self.agents.values()} - {None}
         if limits:  # --context-total: each agent's share, how often old tool outputs were dropped, the largest prompt
             comm.update({"context_limit": min(limits), "context_drops": sum(a.stats.get("context_drops", 0) for a in self.agents.values()),
@@ -353,6 +395,8 @@ class Team:
             self.log.close(copy_to=self.wal_copy)
         trace = {"topology": "agent-driven", "benchmark": "cooperbench", "task": self.task["id"],
                  "features": self.feature_of, "comm": "none", "wal_level": self.log.level if self.log else None,
+                 "sequential": self.sequential, "order": self.order,
+                 "call_seconds": {a: getattr(ag, "call_seconds", []) for a, ag in self.agents.items()},
                  "events": self.events, **({"wal_log": self.log.entries} if self.log else {}),
                  "conversations": {a: ag.transcript() if hasattr(ag, "transcript") else ag.messages
                                    for a, ag in self.agents.items()}}
@@ -368,5 +412,5 @@ class Team:
                 "duplicate_changes": comm["crossed_edits"], "trace": trace}
 
 
-def run(task, make_agent, run_dir, level=None, claim_ttl=CLAIM_TTL, max_turns=100):
-    return Team(task, make_agent, run_dir, level, claim_ttl, max_turns).run()
+def run(task, make_agent, run_dir, level=None, claim_ttl=CLAIM_TTL, max_turns=100, sequential=False, reverse=False):
+    return Team(task, make_agent, run_dir, level, claim_ttl, max_turns, sequential, reverse).run()

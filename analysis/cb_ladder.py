@@ -5,6 +5,8 @@ runs tagged fl01 and fl02 (each run's 50 tasks in 5 chunks of 10, merged by tag)
     python analysis/cb_ladder.py                    # prints the tables, writes analysis/cb_ladder.json
     python analysis/cb_ladder.py --subsets core --tags t2check     # other runs (here the 2026-11-17 2-agent check)
     python analysis/cb_ladder.py --ctx              # the equal-context ladder (runs cx01-cx10; writes cb_ladder_ctx.json)
+    python analysis/cb_ladder.py --own              # team vs single, a model server per agent (runs ow01-ow05 on flash:
+                                                    # single, L6, L7 = L6 taking turns; writes cb_own.json, cb_own_paired.json)
 
 --ctx reads the runs made with --context-total 131072 (2026-11-24): one 131k-token window per setup, the single agent's
 whole and split evenly among a team's agents, which drop their oldest tool outputs to stay within it; the single agent
@@ -33,11 +35,15 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CTX = "--ctx" in sys.argv
-TAGS = sys.argv[sys.argv.index("--tags") + 1].split(",") if "--tags" in sys.argv else [f"cx{i:02d}" for i in range(1, 11)] if CTX else ["fl01", "fl02"]
+OWN = "--own" in sys.argv   # implies the context columns: those runs also split 131,072 tokens among a team's agents
+CTX = "--ctx" in sys.argv or OWN
+TAGS = (sys.argv[sys.argv.index("--tags") + 1].split(",") if "--tags" in sys.argv else
+        [f"ow{i:02d}" for i in range(1, 6)] if OWN else [f"cx{i:02d}" for i in range(1, 11)] if CTX else ["fl01", "fl02"])
 # the 4/6/8-agent scaling runs: python analysis/cb_ladder.py --subsets big4,big6,big8 --tags bg01,bg02
-SUBSETS = sys.argv[sys.argv.index("--subsets") + 1].split(",") if "--subsets" in sys.argv else ["flash", "flash3"]
-SETUPS = {"single": "sas-et-rc", "L0": "agent-driven-none-rc", **{f"L{i}": f"agent-driven-none-L{i}-rc" for i in range(1, 7)}}
+SUBSETS = sys.argv[sys.argv.index("--subsets") + 1].split(",") if "--subsets" in sys.argv else ["flash"] if OWN else ["flash", "flash3"]
+SETUPS = {"single": "sas-et-rc", "L0": "agent-driven-none-rc", **{f"L{i}": f"agent-driven-none-L{i}-rc" for i in range(1, 8)}}
+if OWN:
+    SETUPS = {k: SETUPS[k] for k in ("single", "L6", "L7")}
 if CTX:
     SETUPS = {k: v + "-ctx128k" for k, v in SETUPS.items()}
 RULES = ["intent", "relevant_catchup", "read_before_post", "read_before_write", "no_conflict"]
@@ -73,6 +79,14 @@ def per_task(d, r):
     s = {"solved": float(bool(r["correct"])), "features": (r.get("features_passed") or 0) / n,
          "calls": r["turns"], "tokens_k": (r["prompt_tokens"] + r["completion_tokens"]) / 1000, "seconds": r["seconds"]}
     c = r.get("comm")
+    # time the agents worked (single: its run; team: first start to last stop; scoring excluded) and model time (summed
+    # over agents); runs from before 2026-11-30 have neither for the single agent
+    work = (c or {}).get("team_seconds") if c else r.get("work_seconds")
+    model = sum((c or {}).get("model_seconds", {}).values()) if c else r.get("model_seconds")
+    if work is not None:
+        s["work_min"] = work / 60
+    if model:
+        s["model_min"] = model / 60
     if CTX:  # single agent: its own row; team: the comm's totals over agents
         src = c or r
         s.update({"drops": src.get("context_drops", 0), "max_pk": src.get("max_prompt_tokens", 0) / 1000})
@@ -112,7 +126,10 @@ for subset in SUBSETS:
         mean = lambda k: round(st.mean(s[k] for s in stats if k in s), 3) if any(k in s for s in stats) else None  # noqa: E731
         row = {"runs": len(by_run), "tasks": len(stats), "errored": errored, "solved": mean("solved"),
                "solved_sd": round(st.stdev(by_run), 3) if len(by_run) > 1 else None, "features": mean("features"),
-               "calls": mean("calls"), "tokens_k": round(mean("tokens_k")), "seconds": round(mean("seconds"))}
+               "calls": mean("calls"), "tokens_k": round(mean("tokens_k")), "seconds": round(mean("seconds")),
+               **({"work_min": round(mean("work_min"), 1), "work_min_median": round(st.median(s["work_min"] for s in stats if "work_min" in s), 1)}
+                  if any("work_min" in s for s in stats) else {}),
+               **({"model_min": round(mean("model_min"), 1)} if any("model_min" in s for s in stats) else {})}
         if CTX:
             row.update(drops=mean("drops"), max_pk=round(mean("max_pk"), 1),
                        trimmed=round(agents["trimmed"] / agents["agents"], 3) if agents["agents"] else None)
@@ -132,7 +149,7 @@ def boot(per_task_values, n=10000, seed=0):
 
 
 PAIRS = [("L0", "single"), ("L6", "single"), ("L5", "single"), ("L1", "L0"), ("L2", "L0"), ("L5", "L0"), ("L6", "L0"),
-         ("L6", "L5"), ("L3", "L0"), ("L4", "L0"), ("L5", "L3"), ("L6", "L4")]
+         ("L6", "L5"), ("L3", "L0"), ("L4", "L0"), ("L5", "L3"), ("L6", "L4"), ("L7", "single"), ("L6", "L7")]
 paired = {}
 for (subset, name), tasks in by_task.items():
     out[f"{subset} {name}"]["solved_ci"] = [round(v, 3) for v in boot(st.mean(v) for v in tasks.values())[1:]]
@@ -146,14 +163,17 @@ for subset in SUBSETS:
         paired[f"{subset} {a}-{b}"] = {"tasks": len(ids), "diff": round(m, 3), "lo": round(lo, 3), "hi": round(hi, 3)}
 
 if "--tags" not in sys.argv and "--subsets" not in sys.argv:
-    (ROOT / "analysis" / ("cb_ladder_ctx.json" if CTX else "cb_ladder.json")).write_text(json.dumps(out, indent=1))
-    (ROOT / "analysis" / ("cb_ladder_paired_ctx.json" if CTX else "cb_ladder_paired.json")).write_text(json.dumps(paired, indent=1))
+    name, pname = (("cb_own", "cb_own_paired") if OWN else ("cb_ladder_ctx", "cb_ladder_paired_ctx") if CTX else
+                   ("cb_ladder", "cb_ladder_paired"))
+    (ROOT / "analysis" / f"{name}.json").write_text(json.dumps(out, indent=1))
+    (ROOT / "analysis" / f"{pname}.json").write_text(json.dumps(paired, indent=1))
 cols = ["runs", "tasks", "errored", "solved", "solved_sd", "features", "edits", "crossed", "overwrites", "no_edit_agents",
         *(f"ref_{k}" for k in RULES), "waits", "wait_s", "unmade_end", "team_s", "calls", "tokens_k",
-        *(["drops", "trimmed", "max_pk"] if CTX else [])]
+        *(["drops", "trimmed", "max_pk"] if CTX else []), *(["work_min", "work_min_median", "model_min"] if OWN else [])]
 short = {"errored": "err", "solved_sd": "sd", "features": "feats", "overwrites": "overwr", "no_edit_agents": "no_edit",
          "ref_intent": "r_int", "ref_relevant_catchup": "r_rel", "ref_read_before_post": "r_post",
-         "ref_read_before_write": "r_write", "ref_no_conflict": "r_confl", "unmade_end": "unmade", "tokens_k": "tok_k"}
+         "ref_read_before_write": "r_write", "ref_no_conflict": "r_confl", "unmade_end": "unmade", "tokens_k": "tok_k",
+         "work_min": "work_m", "work_min_median": "work_md", "model_min": "model_m"}
 print(f"gpt-oss-120b, CooperBench {' and '.join(SUBSETS)} (pairs: 2-agent teams; triples: 3-agent teams); per task unless noted")
 print(f"{'':13s}" + "".join(f"{short.get(c, c):>8s}" for c in cols))
 for name, row in out.items():

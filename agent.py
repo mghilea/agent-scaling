@@ -231,7 +231,7 @@ def repair_name(name, tools):
 
 def new_stats():
     return {"turns": 0, "tool_calls": 0, "tool_errors": 0, "prompt_tokens": 0, "completion_tokens": 0,
-            "max_prompt_tokens": 0, "context_drops": 0}
+            "max_prompt_tokens": 0, "context_drops": 0, "model_seconds": 0.0}
 
 
 # Context limits (--context-total): an agent whose conversation would no longer fit replaces its oldest tool outputs
@@ -283,6 +283,7 @@ class Agent:
         self._schema_chars = 0  # characters of the tool schemas sent with the current call
         self.messages = [{"role": "system", "content": system_prompt}]
         self.stats = new_stats()
+        self.call_seconds = []  # each model call's duration, in order (retries included)
         self.limit_hits = 0  # times a send() stopped at max_turns
         self._stats_lock = threading.Lock()  # an orchestrator's calls can run in parallel threads
         # Optional: a function returning text that arrived while the agent was working (messages from
@@ -297,6 +298,7 @@ class Agent:
         """Start a fresh conversation on task."""
         self.messages = [{"role": "system", "content": self.system_prompt}]
         self.stats = new_stats()
+        self.call_seconds = []
         self.limit_hits = 0  # times a send() stopped at max_turns
         return self.send(task)
 
@@ -324,7 +326,8 @@ class Agent:
             if not msg.tool_calls:
                 self.messages.append(entry)
                 self.log(_block("answer", msg.content, GREEN))
-                return {"final": msg.content or "", "stop": "final", "messages": self.messages, **self.stats}
+                return {"final": msg.content or "", "stop": "final", "messages": self.messages, **self.stats,
+                        "call_seconds": list(self.call_seconds)}
 
             if msg.content:
                 self.log(_block("says", msg.content, DIM))
@@ -355,7 +358,8 @@ class Agent:
         self.limit_hits += 1
         self.log(_c(YELLOW, f"  {self.name or 'agent'} stopped: hit --max-turns ({self.max_turns}) "
                             "without a final answer"))
-        return {"final": "", "stop": "max_turns", "messages": self.messages, **self.stats}
+        return {"final": "", "stop": "max_turns", "messages": self.messages, **self.stats,
+                "call_seconds": list(self.call_seconds)}
 
     def reply(self, text: str) -> str:
         """Add a user message and get one plain-text answer, with no tools (e.g. a summary)."""
@@ -425,7 +429,10 @@ class Agent:
                 self._tokens_per_char *= 1.25
                 kwargs["max_tokens"] = self._fit_context(messages)
         used = ""
+        elapsed = time.time() - started
         with self._stats_lock:
+            self.stats["model_seconds"] += elapsed
+            self.call_seconds.append(round(elapsed, 2))
             self.stats["turns"] += 1
             turn = self.stats["turns"]
             if resp.usage:
@@ -489,6 +496,9 @@ def git_commit():
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base-url", default="http://localhost:8000/v1")
+    ap.add_argument("--base-urls",
+                    help="comma-separated vLLM URLs, one model server per agent: a CooperBench team's i-th agent uses the "
+                         "i-th (wrapping around), a single agent the first; overrides --base-url")
     ap.add_argument("--model", help="vLLM's --served-model-name (default: whatever the server is running)")
     ap.add_argument("--benchmark", default="toy", choices=["toy", "workbench", "browsecomp", "appworld", "cooperbench"],
                     help="toy: the task file (--tasks); workbench: WorkBench tasks, scored by its evaluator; "
@@ -548,11 +558,14 @@ def main():
     ap.add_argument("--no-pause", action="store_true",
                     help="agent-driven: one activation may use the agent's whole budget, instead of pausing "
                          "after 12 calls until a teammate contacts it")
-    ap.add_argument("--wal-level", choices=["L1", "L2", "L3", "L4", "L5", "L6", "L4v0", "L4v0-strict"],
+    ap.add_argument("--wal-level", choices=["L1", "L2", "L3", "L4", "L5", "L6", "L7", "L4v0", "L4v0-strict"],
                     help="appworld and cooperbench teams (--topology agent-driven): the write-ahead log of wal2.py at this "
                          "enforcement level (L1 nothing checked; L2 claims; L3 L2 + catch-up on relevant entries; L4 L2 + "
                          "catch-up on every entry; L5 L3 + a teammate's open claim on the same target refused; L6 L4 + the "
-                         "same; L4v0, L4v0-strict: earlier definitions, runs lad02-lad06); without it, no log (L0)")
+                         "same; L7 (cooperbench): L6 with the agents taking turns, one at a time, so nothing runs "
+                         "concurrently; L4v0, L4v0-strict: earlier definitions, runs lad02-lad06); without it, no log (L0)")
+    ap.add_argument("--seq-reverse", action="store_true",
+                    help="with --wal-level L7: the agents take turns from the last feature's to the first's")
     ap.add_argument("--claim-ttl", type=int,
                     help="with --wal-level: seconds a claim stays open without its change (default 90; cooperbench: "
                          "600 seconds without an edit to the claimed file)")
@@ -618,8 +631,12 @@ def main():
         args.agents = 3
     if args.wal_level and not ((aw or cb) and args.topology == "agent-driven"):
         sys.exit("--wal-level is for AppWorld and CooperBench teams (--topology agent-driven); WorkBench uses --wal")
-    if cb and args.wal_level and args.wal_level not in ("L1", "L2", "L3", "L4", "L5", "L6"):
-        sys.exit("CooperBench teams have WAL levels L1-L6 (L4v0 and L4v0-strict are AppWorld's earlier definitions)")
+    if cb and args.wal_level and args.wal_level not in ("L1", "L2", "L3", "L4", "L5", "L6", "L7"):
+        sys.exit("CooperBench teams have WAL levels L1-L7 (L4v0 and L4v0-strict are AppWorld's earlier definitions)")
+    if args.wal_level == "L7" and not cb:
+        sys.exit("--wal-level L7 (agents taking turns) is for CooperBench teams")
+    if args.seq_reverse and args.wal_level != "L7":
+        sys.exit("--seq-reverse goes with --wal-level L7")
     if args.context_total and not cb:
         sys.exit("--context-total is for --benchmark cooperbench (its teams split it among their agents)")
     if args.edit_tools and not cb:
@@ -646,9 +663,12 @@ def main():
         if args.max_dollars is None:
             sys.exit("Claude models cost money: set --max-dollars (the run stops once it has spent that much)")
         client, budget = claude_agent.make_client(), claude_agent.Budget(args.max_dollars)
+        clients = [client]
     else:
         from openai import OpenAI
-        client = OpenAI(base_url=args.base_url, api_key="EMPTY")
+        urls = args.base_urls.split(",") if args.base_urls else [args.base_url]
+        clients = [OpenAI(base_url=u.strip(), api_key="EMPTY") for u in urls]
+        client = clients[0]
         if not args.model:
             args.model = client.models.list().data[0].id
 
@@ -691,13 +711,15 @@ def main():
 
     def make_agent(**kwargs):
         team_size = kwargs.pop("team_size", 1)  # --context-total is split among a team's agents
+        server = kwargs.pop("server", 0)        # --base-urls: which model server this agent uses
         if args.context_total and not claude:
             kwargs["context_limit"] = args.context_total // team_size
         if claude:
             return claude_agent.ClaudeAgent(client, args.model, budget, max_turns=args.max_turns, effort=args.effort,
                                             verbose=not args.quiet, fallbacks=not args.no_fallbacks,
                                             max_tool_output=aw.MAX_TOOL_OUTPUT if aw else cb.MAX_TOOL_OUTPUT if cb else None, **kwargs)
-        return Agent(client, args.model, max_turns=args.max_turns, reasoning_effort=args.reasoning_effort,
+        return Agent(clients[server % len(clients)], args.model, max_turns=args.max_turns,
+                     reasoning_effort=args.reasoning_effort,
                      verbose=not args.quiet, show_reasoning=args.show_reasoning,
                      retry_malformed=bool(bc) or args.repair_calls, repair_calls=args.repair_calls,
                      max_tool_output=aw.MAX_TOOL_OUTPUT if aw else cb.MAX_TOOL_OUTPUT if cb else None, **kwargs)
@@ -719,8 +741,9 @@ def main():
                 r = appworld_team.run(t["id"], make_agent, args.agents, run_dir, level=args.wal_level,
                                       claim_ttl=args.claim_ttl, max_turns=args.max_turns, completion=args.team_complete)
             elif cb_team:
-                r = cooperbench_team.run(t, make_agent, run_dir, level=args.wal_level, claim_ttl=args.claim_ttl,
-                                         max_turns=args.max_turns)
+                r = cooperbench_team.run(t, make_agent, run_dir, level="L6" if args.wal_level == "L7" else args.wal_level,
+                                         claim_ttl=args.claim_ttl, max_turns=args.max_turns,
+                                         sequential=args.wal_level == "L7", reverse=args.seq_reverse)
             elif driven:
                 r = agent_driven.run(t["question"], make_agent, args.agents, args.comm, log_message, seed=t["id"],
                                      coordinate=args.coordinate, browsecomp=bool(bc), split=args.split,
@@ -739,7 +762,9 @@ def main():
             elif cb:
                 session = cb.EditSession(t) if args.edit_tools else cb.Session(t)
                 agent = make_agent(tools=session.tools, system_prompt=cb.EDIT_PROMPT if args.edit_tools else cb.SYSTEM_PROMPT)
+                work_start = time.time()
                 r = agent.run(session.task_prompt())
+                r["work_seconds"] = round(time.time() - work_start, 1)  # the agent's time alone (as a team's team_seconds)
             elif aw:
                 session = aw.Session(t["id"], experiment_name=run_dir.name)
                 agent = make_agent(tools=session.tools, system_prompt=session.system_prompt())
@@ -829,6 +854,9 @@ def main():
                **({"paused": r["paused"]} if "paused" in r else {}),
                **{k: r[k] for k in ("dollars", "cache_read_tokens", "cache_write_tokens", "fallbacks", "refusals") if k in r},
                **{k: r[k] for k in ("max_prompt_tokens", "context_drops") if args.context_total and k in r},
+               # single agent: model time (seconds per call, in order); teams have theirs per agent in comm and the trace
+               **({"model_seconds": round(r["model_seconds"], 1), "call_seconds": r.get("call_seconds"),
+                   "work_seconds": r.get("work_seconds")} if cb and "model_seconds" in r and not cb_team else {}),
                "seconds": round(time.time() - start, 1)}
         rows.append(row)
         # Multi-agent runs trace every agent, not one conversation.

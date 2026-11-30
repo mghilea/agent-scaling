@@ -29,7 +29,49 @@ export VLLM_LOG="$SLURM_SUBMIT_DIR/logs/vllm-$SLURM_JOB_ID.log"
 # AppWorld lines run with AppWorld's own Python (its dependencies clash with vLLM's), set up by setup.sh with APPWORLD=1.
 if grep -v "^#" "$suite" | grep -q -- "--benchmark appworld"; then export APPWORLD=1; fi
 if grep -v "^#" "$suite" | grep -q -- "--benchmark cooperbench"; then export COOPERBENCH=1; fi
-source ./setup.sh "$size" || exit 1
+# SERVERS=N (sbatch --export=ALL,SERVERS=N ...): N model servers, each on its own share of the job's GPUs (2 each for 120b
+# on 4 GPUs with N=2), on ports PORT, PORT+2, ...; every line gets them all as --base-urls, so a CooperBench team's i-th
+# agent has the i-th server to itself (one line per job keeps it that way).
+servers="${SERVERS:-1}"
+ports=("$PORT")
+p=$((PORT + 2))
+while (( ${#ports[@]} < servers )); do
+    if _port_free "$p" && _port_free $((p + 1)); then ports+=("$p"); fi
+    p=$((p + 2))
+done
+if (( servers > 1 )); then
+    IFS=, read -ra gpu_ids <<< "$CUDA_VISIBLE_DEVICES"
+    per=$(( ${#gpu_ids[@]} / servers ))
+    (( per >= 1 )) || { echo "SERVERS=$servers needs at least $servers GPUs (has: $CUDA_VISIBLE_DEVICES)" >&2; exit 1; }
+    gpus_of() { local IFS=,; echo "${gpu_ids[*]:$(( $1 * per )):$per}"; }
+    all_gpus="$CUDA_VISIBLE_DEVICES"
+    export TP="$per" VLLM_NOWAIT=1
+    export CUDA_VISIBLE_DEVICES="$(gpus_of 0)"
+    echo "server 0: GPUs $CUDA_VISIBLE_DEVICES, port ${ports[0]}"
+    source ./setup.sh "$size" || exit 1
+    for ((k = 1; k < servers; k++)); do
+        echo "server $k: GPUs $(gpus_of "$k"), port ${ports[$k]}"
+        ( export CUDA_VISIBLE_DEVICES="$(gpus_of "$k")" PORT="${ports[$k]}" VLLM_LOG="$SLURM_SUBMIT_DIR/logs/vllm-$SLURM_JOB_ID-$k.log"
+          source ./setup.sh "$size" >/dev/null ) || exit 1
+    done
+    export CUDA_VISIBLE_DEVICES="$all_gpus"
+    unset VLLM_NOWAIT
+    for p in "${ports[@]}"; do
+        start=$SECONDS
+        until curl -sf "localhost:$p/health" >/dev/null; do
+            if ! pgrep -u "$USER" -f "vllm serve .*--port $p( |$)" >/dev/null; then
+                echo "the server on port $p exited; see logs/vllm-$SLURM_JOB_ID*.log" >&2; exit 1
+            fi
+            (( SECONDS - start > 1800 )) && { echo "the server on port $p is not up after 30 minutes" >&2; exit 1; }
+            sleep 5
+        done
+        echo "server on port $p ready"
+    done
+else
+    source ./setup.sh "$size" || exit 1
+fi
+base_urls=$(printf "http://localhost:%s/v1," "${ports[@]}")
+base_urls="${base_urls%,}"
 
 n=0
 pids=()
@@ -42,7 +84,7 @@ while IFS= read -r line; do
     [[ " $line " == *" --benchmark appworld "* ]] && py="$APPWORLD_PYTHON"
     [[ " $line " == *" --benchmark cooperbench "* ]] && py="$COOPERBENCH_PYTHON"
     # shellcheck disable=SC2086
-    "$py" agent.py $line "${extra[@]}" --base-url "http://localhost:$PORT/v1" --quiet \
+    "$py" agent.py $line "${extra[@]}" --base-url "http://localhost:$PORT/v1" --base-urls "$base_urls" --quiet \
         >| "logs/suite-$SLURM_JOB_ID-$n.log" 2>&1 &
     pids+=($!)
     sleep 5
