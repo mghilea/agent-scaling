@@ -45,28 +45,37 @@ if (( servers > 1 )); then
     (( per >= 1 )) || { echo "SERVERS=$servers needs at least $servers GPUs (has: $CUDA_VISIBLE_DEVICES)" >&2; exit 1; }
     gpus_of() { local IFS=,; echo "${gpu_ids[*]:$(( $1 * per )):$per}"; }
     all_gpus="$CUDA_VISIBLE_DEVICES"
-    export TP="$per" VLLM_NOWAIT=1
+    export TP="$per"
+    # One after another: two servers starting at once on a node can hang (2026-11-30, neu306: the second stalled after
+    # loading the shared compile cache). Server 0 through setup.sh's own wait; each further one is started once the
+    # previous answers, and restarted once (its whole process tree) if it isn't up in 15 minutes.
     export CUDA_VISIBLE_DEVICES="$(gpus_of 0)"
     echo "server 0: GPUs $CUDA_VISIBLE_DEVICES, port ${ports[0]}"
     source ./setup.sh "$size" || exit 1
+    kill_tree() { local c; for c in $(pgrep -P "$1"); do kill_tree "$c"; done; kill -9 "$1" 2>/dev/null; }
     for ((k = 1; k < servers; k++)); do
-        echo "server $k: GPUs $(gpus_of "$k"), port ${ports[$k]}"
-        ( export CUDA_VISIBLE_DEVICES="$(gpus_of "$k")" PORT="${ports[$k]}" VLLM_LOG="$SLURM_SUBMIT_DIR/logs/vllm-$SLURM_JOB_ID-$k.log"
-          source ./setup.sh "$size" >/dev/null ) || exit 1
+        log="$SLURM_SUBMIT_DIR/logs/vllm-$SLURM_JOB_ID-$k.log"
+        up=""
+        for attempt in 1 2; do
+            echo "server $k: GPUs $(gpus_of "$k"), port ${ports[$k]} (attempt $attempt)"
+            ( export CUDA_VISIBLE_DEVICES="$(gpus_of "$k")" PORT="${ports[$k]}" VLLM_LOG="$log" VLLM_NOWAIT=1
+              source ./setup.sh "$size" >/dev/null ) || exit 1
+            start=$SECONDS
+            until curl -sf "localhost:${ports[$k]}/health" >/dev/null; do
+                pgrep -u "$USER" -f "vllm serve .*--port ${ports[$k]}( |$)" >/dev/null || break
+                (( SECONDS - start > 900 )) && break
+                sleep 5
+            done
+            if curl -sf "localhost:${ports[$k]}/health" >/dev/null; then up=1; echo "server $k ready ($(( SECONDS - start ))s)"; break; fi
+            echo "server $k not up after $(( SECONDS - start ))s: stopping it" >&2
+            for pid in $(pgrep -u "$USER" -f "vllm serve .*--port ${ports[$k]}( |$)"); do kill_tree "$pid"; done
+            mv "$log" "$log.attempt$attempt" 2>/dev/null
+            sleep 30
+        done
+        [[ -n "$up" ]] || { echo "server $k did not start in two attempts; see $log.attempt*" >&2; exit 1; }
     done
     export CUDA_VISIBLE_DEVICES="$all_gpus"
-    unset VLLM_NOWAIT
-    for p in "${ports[@]}"; do
-        start=$SECONDS
-        until curl -sf "localhost:$p/health" >/dev/null; do
-            if ! pgrep -u "$USER" -f "vllm serve .*--port $p( |$)" >/dev/null; then
-                echo "the server on port $p exited; see logs/vllm-$SLURM_JOB_ID*.log" >&2; exit 1
-            fi
-            (( SECONDS - start > 1800 )) && { echo "the server on port $p is not up after 30 minutes" >&2; exit 1; }
-            sleep 5
-        done
-        echo "server on port $p ready"
-    done
+    unset TP
 else
     source ./setup.sh "$size" || exit 1
 fi
