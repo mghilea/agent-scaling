@@ -81,5 +81,6 @@ assert r["stop"] == "final" and r["context_drops"] > 0 and st["rejected"] == 0 a
 assert a.messages[0]["content"] == "sys" and a.messages[1]["content"] == "task", "the system prompt and task stay"
 assert len(kept) >= agent.CONTEXT_KEEP_RECENT
 assert len(r["call_seconds"]) == r["turns"] and r["model_seconds"] > 0
+assert len(r["call_tokens"]) == r["turns"] and all(p > 0 and c == 20 for p, c in r["call_tokens"])
 print("context limit test passed")
 server.shutdown()

@@ -284,6 +284,7 @@ class Agent:
         self.messages = [{"role": "system", "content": system_prompt}]
         self.stats = new_stats()
         self.call_seconds = []  # each model call's duration, in order (retries included)
+        self.call_tokens = []   # and its [prompt, completion] tokens (to fit the simulated clock's latency model)
         self.limit_hits = 0  # times a send() stopped at max_turns
         self._stats_lock = threading.Lock()  # an orchestrator's calls can run in parallel threads
         # Optional: a function returning text that arrived while the agent was working (messages from
@@ -299,6 +300,7 @@ class Agent:
         self.messages = [{"role": "system", "content": self.system_prompt}]
         self.stats = new_stats()
         self.call_seconds = []
+        self.call_tokens = []
         self.limit_hits = 0  # times a send() stopped at max_turns
         return self.send(task)
 
@@ -327,7 +329,7 @@ class Agent:
                 self.messages.append(entry)
                 self.log(_block("answer", msg.content, GREEN))
                 return {"final": msg.content or "", "stop": "final", "messages": self.messages, **self.stats,
-                        "call_seconds": list(self.call_seconds)}
+                        "call_seconds": list(self.call_seconds), "call_tokens": list(self.call_tokens)}
 
             if msg.content:
                 self.log(_block("says", msg.content, DIM))
@@ -359,7 +361,7 @@ class Agent:
         self.log(_c(YELLOW, f"  {self.name or 'agent'} stopped: hit --max-turns ({self.max_turns}) "
                             "without a final answer"))
         return {"final": "", "stop": "max_turns", "messages": self.messages, **self.stats,
-                "call_seconds": list(self.call_seconds)}
+                "call_seconds": list(self.call_seconds), "call_tokens": list(self.call_tokens)}
 
     def reply(self, text: str) -> str:
         """Add a user message and get one plain-text answer, with no tools (e.g. a summary)."""
@@ -433,6 +435,8 @@ class Agent:
         with self._stats_lock:
             self.stats["model_seconds"] += elapsed
             self.call_seconds.append(round(elapsed, 2))
+            u = getattr(resp, "usage", None)
+            self.call_tokens.append([getattr(u, "prompt_tokens", 0) or 0, getattr(u, "completion_tokens", 0) or 0])
             self.stats["turns"] += 1
             turn = self.stats["turns"]
             if resp.usage:
@@ -856,7 +860,7 @@ def main():
                **{k: r[k] for k in ("max_prompt_tokens", "context_drops") if args.context_total and k in r},
                # single agent: model time (seconds per call, in order); teams have theirs per agent in comm and the trace
                **({"model_seconds": round(r["model_seconds"], 1), "call_seconds": r.get("call_seconds"),
-                   "work_seconds": r.get("work_seconds")} if cb and "model_seconds" in r and not cb_team else {}),
+                   "call_tokens": r.get("call_tokens"), "work_seconds": r.get("work_seconds")} if cb and "model_seconds" in r and not cb_team else {}),
                "seconds": round(time.time() - start, 1)}
         rows.append(row)
         # Multi-agent runs trace every agent, not one conversation.

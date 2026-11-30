@@ -397,6 +397,7 @@ class Team:
                  "features": self.feature_of, "comm": "none", "wal_level": self.log.level if self.log else None,
                  "sequential": self.sequential, "order": self.order,
                  "call_seconds": {a: getattr(ag, "call_seconds", []) for a, ag in self.agents.items()},
+                 "call_tokens": {a: getattr(ag, "call_tokens", []) for a, ag in self.agents.items()},
                  "events": self.events, **({"wal_log": self.log.entries} if self.log else {}),
                  "conversations": {a: ag.transcript() if hasattr(ag, "transcript") else ag.messages
                                    for a, ag in self.agents.items()}}
