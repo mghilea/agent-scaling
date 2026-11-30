@@ -11,7 +11,7 @@ echo "# $(date '+%F %H:%M') own-server team-vs-single jobs (suites/cb-own/main${
     >> logs/cooperbench-jobids.txt
 while IFS=$'\t' read -r name servers gpus cpus mem limit; do
     [[ -n "$filter" && "$name" != *"$filter"* ]] && continue
-    id=$(sbatch --parsable --exclude=neu301 --gres=gpu:"$gpus" -c "$cpus" --mem="$mem" --time="$limit" \
+    id=$(sbatch --parsable --exclude=neu301,neu306 --gres=gpu:"$gpus" -c "$cpus" --mem="$mem" --time="$limit" \
         --job-name="ow-$name" --export=ALL,SERVERS="$servers" suite.sbatch 120b "$dir/$name.txt") || { echo "failed: $name" >&2; continue; }
     echo "$name $id" | tee -a logs/cooperbench-jobids.txt
     echo "$id" >> logs/own-jobids.txt
