@@ -37,10 +37,12 @@ import json
 import os
 import re
 import threading
+import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
 import cooperbench_bench as cb
+import vclock
 import wal2
 
 TIME_LIMIT = 7200   # seconds for the whole team (a guard against hangs: agents normally stop well before)
@@ -127,7 +129,7 @@ def _schema(name, description, params, required):
 
 class Team:
     def __init__(self, task, make_agent, run_dir, level=None, claim_ttl=CLAIM_TTL, max_turns=100, sequential=False,
-                 reverse=False):
+                 reverse=False, latency=None):
         self.t0 = wal2.now()
         self.task, self.features = task, list(task["features"])
         self.ids = [f"agent_{i}" for i in range(1, len(self.features) + 1)]
@@ -135,6 +137,11 @@ class Team:
         self.sequential = sequential
         self.order = list(reversed(self.ids)) if reverse else list(self.ids)
         self.any_expired = False
+        # latency (vclock.Latency): the simulated clock (agent.py --sim-clock): every agent as if on a model server of
+        # its own; events, log entries, claim expiry and waits in virtual time
+        self.clock = vclock.VirtualClock(self.ids, latency) if latency else None
+        if self.clock and sequential:
+            raise ValueError("the simulated clock is for concurrent teams (L7's agents take turns anyway)")
         self.feature_of = dict(zip(self.ids, self.features))
         self.events, self._ev_lock = [], threading.Lock()
         self.expired = False
@@ -172,9 +179,22 @@ class Team:
                                           channels=channels))
             prompt = cb.EDIT_PROMPT + "\n\n" + team_text
             # server: with one model server per agent (agent.py --base-urls), agent_i uses the i-th
+            if self.clock:  # every tool call is an action, taken in virtual-time order
+                tools = {k: (self._in_turn(me, fn), schema) for k, (fn, schema) in tools.items()}
             self.agents[me] = make_agent(name=me, tools=tools, system_prompt=prompt, team_size=len(self.ids),
                                          server=self.ids.index(me))
             self.agents[me].max_turns = max_turns
+            self.agents[me].clock = self.clock
+
+    def _in_turn(self, me, fn):
+        def action(*args, **kwargs):
+            if self.clock.acquire(me) > TIME_LIMIT:
+                self.expired = True
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                self.clock.release(me)
+        return action
 
     def event(self, agent, kind, **data):
         with self._ev_lock:
@@ -253,6 +273,8 @@ class Team:
                 timeout = max(1.0, min(float(timeout), WAIT_MAX))
             except (TypeError, ValueError):
                 timeout = 300.0
+            if self.clock:
+                return self._sim_wait(me, claims, timeout)
             return self.log.wait(me, claims, timeout, stop=lambda: self.expired)
         tools = {
             "wal_read": (lambda all=False: self.log.read(me, all), _schema(
@@ -276,6 +298,28 @@ class Team:
                 ["files"]))
         return tools
 
+    def _sim_wait(self, me, claims, timeout):
+        """wal_wait with the simulated clock: blocks in virtual time until a teammate's action frees the files, or
+        timeout virtual seconds pass (the replies as Log.wait's)."""
+        parsed, error = self.log._parse_claims(claims)
+        if error:
+            return error
+
+        def held():
+            with self.lock:
+                self.log._expire()
+                return [(c, hit[1]) for c in parsed if (hit := self.log._claim_conflict(me, c))]
+        waited = 0.0
+        if held():
+            waited, _ = self.clock.block(me, timeout, pred=lambda: not held())
+        still = held()
+        self.event(me, "wal_wait", waited=round(waited, 1), free=not still)
+        if not still:
+            return (f"Free now (after {waited:.0f}s): no teammate holds a claim on "
+                    f"{', '.join(c['target'] for c in parsed)}. Post your intent with wal_intend to claim it.")
+        return (f"Still held after {waited:.0f}s: " + "; ".join(f"{c['target']} by {why}" for c, why in still)
+                + ". You can wait again, or work on something else meanwhile.")
+
     # ---- the team -------------------------------------------------------------------------------------------------
     def prompt(self, me):
         f = self.feature_of[me]
@@ -284,41 +328,61 @@ class Team:
 
     def _agent(self, me, results):
         agent = self.agents[me]
+        if self.clock:
+            self.clock.bind(me)
         self.event(me, "active", feature=self.feature_of[me])
         try:
             results[me] = r = agent.run(self.prompt(me))
+            if self.clock:  # stopping is an action too: it frees the agent's claims, at its virtual time
+                self.clock.acquire(me)
             # once: an agent stopping with edits the log refused and it never made is reminded of them
             pending = self.log.unmade(me) if self.log else []
             left = self.max_turns - agent.stats["turns"]
             if pending and r.get("stop") == "final" and not self.expired and left > 0:
                 self.event(me, "unmade_reminder", n=len(pending), at="stop", calls=[u["call"] for u in pending])
                 agent.max_turns = left
+                if self.clock:
+                    self.clock.release(me)
                 results[me] = agent.send(wal2.unmade_reminder(pending))
+                if self.clock:
+                    self.clock.acquire(me)
         except Exception as ex:
             results[me] = {"final": "", "stop": f"error: {type(ex).__name__}: {ex}"}
+            if self.clock and self.clock.st[me]["status"] != "tool":
+                self.clock.acquire(me)
         finally:
             r = results.get(me, {})
             self.event(me, "idle", reply=str(r.get("final", ""))[:800], stop=r.get("stop"))
             if self.log:
                 self.log.release_agent(me, "stopped")
+            if self.clock:
+                self.clock.release(me)  # teammates waiting for this agent's files wake now
+                self.clock.done(me)
 
     def run(self):
         results = {}
         if self.sequential:
             return self._run_in_turn(results)
         threads = [threading.Thread(target=self._agent, args=(me, results), daemon=True) for me in self.ids]
-        for th in threads:
-            th.start()
-        while any(th.is_alive() for th in threads):
-            for th in threads:
-                th.join(timeout=5)
-            if wal2.now() - self.t0 > TIME_LIMIT:
-                self.expired = True
-            if wal2.now() - self.t0 > TIME_LIMIT + 900:  # an agent stuck in a model call: score without it
-                break
+        real_start, saved = time.time(), wal2._CLOCK
+        if self.clock:  # the log's times (entries, claim expiry) are virtual too
+            wal2._CLOCK = (lambda: self.t0 + self.clock.vnow(),)
         try:
+            for th in threads:
+                th.start()
+            while any(th.is_alive() for th in threads):
+                for th in threads:
+                    th.join(timeout=5)
+                if wal2.now() - self.t0 > TIME_LIMIT:  # virtual time with the simulated clock
+                    self.expired = True
+                if wal2.now() - self.t0 > TIME_LIMIT + 900:  # an agent stuck in a model call: score without it
+                    break
+                if self.clock and time.time() - real_start > 3 * TIME_LIMIT:  # the same guard in real time
+                    break
+            self.real_seconds = round(time.time() - real_start, 1)
             return self.result(results)
         finally:
+            wal2._CLOCK = saved
             self.ws.remove()
 
     def _run_in_turn(self, results):
@@ -383,6 +447,8 @@ class Team:
         comm["agent_stops"] = {a: (results.get(a) or {}).get("stop") for a in self.ids}
         comm["unmade_reminded"] = sum(e["kind"] == "unmade_reminder" for e in self.events)
         comm["sequential"], comm["order"] = self.sequential, self.order
+        if self.clock:  # times in comm and the trace are virtual; this is the real time the team took
+            comm["sim_clock"], comm["real_team_seconds"] = repr(self.clock.latency), getattr(self, "real_seconds", None)
         comm["model_seconds"] = {a: round(ag.stats.get("model_seconds", 0), 1) for a, ag in self.agents.items()}
         limits = {getattr(a, "context_limit", None) for a in self.agents.values()} - {None}
         if limits:  # --context-total: each agent's share, how often old tool outputs were dropped, the largest prompt
@@ -413,5 +479,6 @@ class Team:
                 "duplicate_changes": comm["crossed_edits"], "trace": trace}
 
 
-def run(task, make_agent, run_dir, level=None, claim_ttl=CLAIM_TTL, max_turns=100, sequential=False, reverse=False):
-    return Team(task, make_agent, run_dir, level, claim_ttl, max_turns, sequential, reverse).run()
+def run(task, make_agent, run_dir, level=None, claim_ttl=CLAIM_TTL, max_turns=100, sequential=False, reverse=False,
+        latency=None):
+    return Team(task, make_agent, run_dir, level, claim_ttl, max_turns, sequential, reverse, latency).run()
