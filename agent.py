@@ -285,6 +285,7 @@ class Agent:
         self.stats = new_stats()
         self.call_seconds = []  # each model call's duration, in order (retries included)
         self.call_tokens = []   # and its [prompt, completion] tokens (to fit the simulated clock's latency model)
+        self.clock = None       # vclock.VirtualClock (a team's --sim-clock): told when each model call starts and ends
         self.limit_hits = 0  # times a send() stopped at max_turns
         self._stats_lock = threading.Lock()  # an orchestrator's calls can run in parallel threads
         # Optional: a function returning text that arrived while the agent was working (messages from
@@ -415,6 +416,8 @@ class Agent:
         schemas = [schema for _, schema in self.tools.values()] if use_tools else []
         self._schema_chars = len(json.dumps(schemas)) if schemas else 0
         room = self._fit_context(messages)
+        if self.clock:
+            self.clock.model_start(self.name)
         kwargs = dict(model=self.model, messages=messages, tools=schemas or NOT_GIVEN,
                       # reasoning_effort is gpt-oss's (Harmony) setting; other models served by vLLM don't take it
                       **({"reasoning_effort": self.reasoning_effort} if "gpt-oss" in (self.model or "") else {}),
@@ -447,6 +450,8 @@ class Agent:
                 chars = sum(_chars(m) for m in messages) + self._schema_chars
                 if chars:  # calibrate the estimate on this exact count (never below 1 token per 4.5 characters)
                     self._tokens_per_char = max(resp.usage.prompt_tokens / chars, 1 / 4.5)
+        if self.clock:  # outside the stats lock: the next action waits for its virtual time, not for this call
+            self.clock.model_end(self.name, *self.call_tokens[-1])
         who = f"{self.name} " if self.name else ""
         self.log(_c(BOLD, f"── {who}turn {turn} ──") + _c(DIM, f" {used}{time.time() - started:.1f}s"))
 
@@ -568,6 +573,13 @@ def main():
                          "catch-up on every entry; L5 L3 + a teammate's open claim on the same target refused; L6 L4 + the "
                          "same; L7 (cooperbench): L6 with the agents taking turns, one at a time, so nothing runs "
                          "concurrently; L4v0, L4v0-strict: earlier definitions, runs lad02-lad06); without it, no log (L0)")
+    ap.add_argument("--sim-clock", action="store_true",
+                    help="cooperbench teams: the simulated clock of vclock.py: each agent's model calls take the time "
+                         "they would on a model server of its own (from their tokens), and the agents' actions take "
+                         "effect in that order, whatever the real servers' load; times in the results are virtual")
+    ap.add_argument("--sim-latency", default="",
+                    help="with --sim-clock: c0,prefill,decode of vclock.Latency (seconds; prompt and completion tokens "
+                         "per second); default vclock's")
     ap.add_argument("--seq-reverse", action="store_true",
                     help="with --wal-level L7: the agents take turns from the last feature's to the first's")
     ap.add_argument("--claim-ttl", type=int,
@@ -641,6 +653,8 @@ def main():
         sys.exit("--wal-level L7 (agents taking turns) is for CooperBench teams")
     if args.seq_reverse and args.wal_level != "L7":
         sys.exit("--seq-reverse goes with --wal-level L7")
+    if args.sim_clock and not (cb and args.topology == "agent-driven" and args.wal_level != "L7"):
+        sys.exit("--sim-clock is for concurrent CooperBench teams (L7's agents take turns anyway)")
     if args.context_total and not cb:
         sys.exit("--context-total is for --benchmark cooperbench (its teams split it among their agents)")
     if args.edit_tools and not cb:
@@ -689,6 +703,7 @@ def main():
         import appworld_team
     if cb_team:
         import cooperbench_team
+        import vclock
     topo_name = f"agent-driven-{args.comm}{'-coord' if args.coordinate else ''}{'-wal' if args.wal else ''}{'-' + args.wal_mode if args.wal_mode != 'full' else ''}{'-pb' if args.wal_piggyback else ''}{'-dr' if args.wal_drafts else ''}" if driven else args.topology
     topo_name += "-wal" if args.wal and not driven else ""
     topo_name += f"-split{args.split}" if args.split else ""
@@ -699,6 +714,7 @@ def main():
     topo_name += "-cfirst" if aw and driven and args.team_complete == "first" else ""
     kind = "ask" if args.ask else ("sas" if not multi else topo_name) + ("-et" if cb and not multi and args.edit_tools else "") + \
         ("-rc" if args.repair_calls else "") + (f"-ctx{args.context_total // 1024}k" if args.context_total else "") + \
+        ("-sim" if args.sim_clock else "") + \
         ("-workbench" if wb else "-browsecomp" if bc else f"-appworld-{args.dataset}" if aw else f"-cooperbench-{args.subset}" if cb else "")
     # A run's directory is named by the second it starts. Several runs started together (suite.sbatch's chunks of one
     # run share their tag) can land on the same second: claim the directory atomically, else take the next second's.
@@ -747,7 +763,9 @@ def main():
             elif cb_team:
                 r = cooperbench_team.run(t, make_agent, run_dir, level="L6" if args.wal_level == "L7" else args.wal_level,
                                          claim_ttl=args.claim_ttl, max_turns=args.max_turns,
-                                         sequential=args.wal_level == "L7", reverse=args.seq_reverse)
+                                         sequential=args.wal_level == "L7", reverse=args.seq_reverse,
+                                         latency=vclock.Latency(*[float(x) for x in args.sim_latency.split(",") if x])
+                                         if args.sim_clock else None)
             elif driven:
                 r = agent_driven.run(t["question"], make_agent, args.agents, args.comm, log_message, seed=t["id"],
                                      coordinate=args.coordinate, browsecomp=bool(bc), split=args.split,
