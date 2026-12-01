@@ -440,8 +440,6 @@ class Agent:
             self.call_seconds.append(round(elapsed, 2))
             u = getattr(resp, "usage", None)
             self.call_tokens.append([getattr(u, "prompt_tokens", 0) or 0, getattr(u, "completion_tokens", 0) or 0])
-        if self.clock:  # outside the stats lock: the next action waits for its virtual time, not for this call
-            self.clock.model_end(self.name, *self.call_tokens[-1])
             self.stats["turns"] += 1
             turn = self.stats["turns"]
             if resp.usage:
@@ -452,6 +450,8 @@ class Agent:
                 chars = sum(_chars(m) for m in messages) + self._schema_chars
                 if chars:  # calibrate the estimate on this exact count (never below 1 token per 4.5 characters)
                     self._tokens_per_char = max(resp.usage.prompt_tokens / chars, 1 / 4.5)
+        if self.clock:  # outside the stats lock: the next action waits for its virtual time, not for this call
+            self.clock.model_end(self.name, *self.call_tokens[-1])
         who = f"{self.name} " if self.name else ""
         self.log(_c(BOLD, f"── {who}turn {turn} ──") + _c(DIM, f" {used}{time.time() - started:.1f}s"))
 
