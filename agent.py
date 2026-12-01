@@ -580,6 +580,9 @@ def main():
     ap.add_argument("--sim-latency", default="",
                     help="with --sim-clock: c0,prefill,decode of vclock.Latency (seconds; prompt and completion tokens "
                          "per second); default vclock's")
+    ap.add_argument("--lock-grain", default="file", choices=["file", "function"],
+                    help="cooperbench teams with a claim-checking WAL level (L2-L7): what a claim locks: a whole file "
+                         "(default), or single functions (regions.py: path::name, with whole files still possible)")
     ap.add_argument("--seq-reverse", action="store_true",
                     help="with --wal-level L7: the agents take turns from the last feature's to the first's")
     ap.add_argument("--claim-ttl", type=int,
@@ -653,6 +656,8 @@ def main():
         sys.exit("--wal-level L7 (agents taking turns) is for CooperBench teams")
     if args.seq_reverse and args.wal_level != "L7":
         sys.exit("--seq-reverse goes with --wal-level L7")
+    if args.lock_grain == "function" and not (cb and args.wal_level in ("L2", "L3", "L4", "L5", "L6", "L7")):
+        sys.exit("--lock-grain function is for CooperBench teams at a WAL level that checks claims (L2-L7)")
     if args.sim_clock and not (cb and args.topology == "agent-driven" and args.wal_level != "L7"):
         sys.exit("--sim-clock is for concurrent CooperBench teams (L7's agents take turns anyway)")
     if args.context_total and not cb:
@@ -711,6 +716,7 @@ def main():
     topo_name += "-np" if args.no_pause else ""
     topo_name += f"-tb{args.turn_budget}" if args.turn_budget else ""
     topo_name += f"-{args.wal_level}" if args.wal_level else ""
+    topo_name += "-fn" if args.lock_grain == "function" else ""
     topo_name += "-cfirst" if aw and driven and args.team_complete == "first" else ""
     kind = "ask" if args.ask else ("sas" if not multi else topo_name) + ("-et" if cb and not multi and args.edit_tools else "") + \
         ("-rc" if args.repair_calls else "") + (f"-ctx{args.context_total // 1024}k" if args.context_total else "") + \
@@ -765,7 +771,7 @@ def main():
                                          claim_ttl=args.claim_ttl, max_turns=args.max_turns,
                                          sequential=args.wal_level == "L7", reverse=args.seq_reverse,
                                          latency=vclock.Latency(*[float(x) for x in args.sim_latency.split(",") if x])
-                                         if args.sim_clock else None)
+                                         if args.sim_clock else None, grain=args.lock_grain)
             elif driven:
                 r = agent_driven.run(t["question"], make_agent, args.agents, args.comm, log_message, seed=t["id"],
                                      coordinate=args.coordinate, browsecomp=bool(bc), split=args.split,

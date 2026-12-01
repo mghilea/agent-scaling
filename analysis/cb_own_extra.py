@@ -33,7 +33,8 @@ def spans(tr):
 OW = [f"ow0{i}" for i in range(1, 6)]
 SH = [f"sh0{i}" for i in range(1, 6)]
 print("time per task (means, minutes)")
-for name, kind, tags in (("L6 own servers", "agent-driven-none-L6-rc", OW), ("L7 own servers", "agent-driven-none-L7-rc", OW),
+for name, kind, tags in (("L6 own servers", "agent-driven-none-L6-rc", OW), ("L6fn own servers", "agent-driven-none-L6-fn-rc", OW),
+                         ("L7 own servers", "agent-driven-none-L7-rc", OW),
                          ("L6 shared", "agent-driven-none-L6-rc", SH)):
     t = {"team": [], "short": [], "long": [], "wait": [], "overlap": [], "model": []}
     for d, r in rows(kind, tags):

@@ -43,7 +43,7 @@ TAGS = (sys.argv[sys.argv.index("--tags") + 1].split(",") if "--tags" in sys.arg
 SUBSETS = sys.argv[sys.argv.index("--subsets") + 1].split(",") if "--subsets" in sys.argv else ["flash"] if OWN else ["flash", "flash3"]
 SETUPS = {"single": "sas-et-rc", "L0": "agent-driven-none-rc", **{f"L{i}": f"agent-driven-none-L{i}-rc" for i in range(1, 8)}}
 if OWN:
-    SETUPS = {k: SETUPS[k] for k in ("single", "L6", "L7")}
+    SETUPS = {**{k: SETUPS[k] for k in ("single", "L6", "L7")}, "L6fn": "agent-driven-none-L6-fn-rc"}
 if CTX:
     SETUPS = {k: v + "-ctx128k" for k, v in SETUPS.items()}
 RULES = ["intent", "relevant_catchup", "read_before_post", "read_before_write", "no_conflict"]
@@ -149,7 +149,7 @@ def boot(per_task_values, n=10000, seed=0):
 
 
 PAIRS = [("L0", "single"), ("L6", "single"), ("L5", "single"), ("L1", "L0"), ("L2", "L0"), ("L5", "L0"), ("L6", "L0"),
-         ("L6", "L5"), ("L3", "L0"), ("L4", "L0"), ("L5", "L3"), ("L6", "L4"), ("L7", "single"), ("L6", "L7")]
+         ("L6", "L5"), ("L3", "L0"), ("L4", "L0"), ("L5", "L3"), ("L6", "L4"), ("L7", "single"), ("L6", "L7"), ("L6fn", "L6"), ("L6fn", "single"), ("L6fn", "L7")]
 paired = {}
 for (subset, name), tasks in by_task.items():
     out[f"{subset} {name}"]["solved_ci"] = [round(v, 3) for v in boot(st.mean(v) for v in tasks.values())[1:]]

@@ -320,7 +320,7 @@ def edit_tools(workspace, agent="agent", gate=None):
         def call(path, **kw):
             if gate is None:
                 return fn(path, **kw)
-            return gate(agent, name, path, lambda: fn(path, **kw))
+            return gate(agent, name, path, lambda: fn(path, **kw), **kw)
         return call
     s = lambda n, d, p: _schema(n, d, p)  # noqa: E731
     return {
