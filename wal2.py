@@ -59,6 +59,10 @@ LEVELS = {
     "L4": {"intent", "read_before_post", "read_before_write"},
     "L5": {"intent", "relevant_catchup", "no_conflict"},
     "L6": {"intent", "read_before_post", "read_before_write", "no_conflict"},
+    # L6s (user, 2026-12-01): L6 with publish-subscribe catch-up: before posting or writing, an agent must have read the
+    # unread entries about what it follows (Log.subscriptions: what it claimed, edited or read, and what it subscribed
+    # to) and about what it is claiming or changing; the rest only through wal_read. Conflicts refused as in L5, L6.
+    "L6s": {"intent", "subscribed_catchup", "no_conflict"},
     # earlier definitions (runs tagged lad02-lad06, which were named L4 and L4-strict), kept for reproducibility
     "L4v0": {"intent", "relevant_read", "no_conflict", "no_redo"},
     "L4v0-strict": {"intent", "read_before_post", "read_before_write", "no_conflict", "no_redo"},
@@ -136,6 +140,7 @@ class Log:
         self.claim_ttl = claim_ttl
         self.entries = []              # what agents see: intents, changes, releases (ids are positions + 1)
         self.seen = Counter()          # agent -> entries seen (a read position: the first n entries)
+        self.subscriptions = None      # L6s: me -> [(app, api, path, ids)] the agent follows (set by the environment)
         self.shown = {}                # agent -> ids past its read position it has already been shown (L3, L5: the
                                        # relevant entries of a refusal), so wal_read doesn't repeat them
         self.intent = {}               # agent -> id of its current intent
@@ -198,6 +203,10 @@ class Log:
         shown = self.shown.get(me, ())
         return [e for e in self.entries[self.seen[me]:]
                 if e["id"] not in shown and any(self._relevant(me, e, *t) for t in targets)]
+
+    def _followed(self, me):
+        """L6s: the targets the agent follows, [(app, api, path, ids)] (none without an environment hook)."""
+        return list(self.subscriptions(me)) if self.subscriptions else []
 
     def _show(self, me, entries):
         self.shown.setdefault(me, set()).update(e["id"] for e in entries)
@@ -351,6 +360,15 @@ class Log:
                     return (f"[WAL] Not posted: the WAL has {len(rel)} {word} you hadn't read about what you are "
                             f"claiming:\n{text}\nYou have now seen {pron}. Post your intent again, revised if they "
                             "overlap with it.")
+            if "subscribed_catchup" in self.rules:
+                rel = self._unseen_relevant(me, [(c["app"], c["api"], self.adapter.path(c["app"], c["api"]),
+                                                  tuple(c["ids"])) for c in parsed] + self._followed(me))
+                if rel:
+                    text, word, pron = self._show(me, rel)
+                    self.event(me, "wal_refused", rule="subscribed_catchup", at="post", unseen=len(rel))
+                    return (f"[WAL] Not posted: the WAL has {len(rel)} {word} you hadn't read about what you follow or "
+                            f"are claiming:\n{text}\nYou have now seen {pron}. Post your intent again, revised if they "
+                            "overlap with it.")
             news = ""
             if "relevant_read" in self.rules:
                 targets = [(c["app"], c["api"], self.adapter.path(c["app"], c["api"]), tuple(c["ids"])) for c in parsed]
@@ -482,6 +500,15 @@ class Log:
                     raise Refused(f"[WAL] Refused: the WAL has {len(rel)} {word} you hadn't read about what you are "
                                   f"changing:\n{text}\nYou have now seen {pron}. If they don't affect your plan, make the "
                                   "change again; if they do, post a revised intent first. Nothing was changed.")
+            if "subscribed_catchup" in self.rules:
+                rel = self._unseen_relevant(me, [(action.app, action.api, action.path, action.ids)] + self._followed(me))
+                if rel:
+                    text, word, pron = self._show(me, rel)
+                    self.event(me, "wal_refused", rule="subscribed_catchup", at="write", call=action.call,
+                               unseen=len(rel))
+                    raise Refused(f"[WAL] Refused: the WAL has {len(rel)} {word} you hadn't read about what you follow "
+                                  f"or are changing:\n{text}\nYou have now seen {pron}. If they don't affect your plan, "
+                                  "make the change again; if they do, post a revised intent first. Nothing was changed.")
             if "relevant_read" in self.rules:
                 rel, other, nr, no = self.catch_up_relevant(me, [(action.app, action.api, action.path, action.ids)])
                 if nr:
@@ -550,7 +577,7 @@ class Log:
                 "wal_changes": sum(e["kind"] == "change" for e in self.entries),
                 **{f"wal_refused_{r}": refused[r] for r in ("intent", "read_before_post", "read_before_write",
                                                             "relevant_catchup", "relevant_read", "no_conflict", "no_redo",
-                                                            "finishing")},
+                                                            "finishing", "subscribed_catchup")},
                 "wal_delivered": kinds["wal_delivered"],
                 **{f"wal_released_{r}": releases[r] for r in ("stopped", "expired", "completed", "abandoned")}}
 

@@ -36,6 +36,7 @@ import getpass
 import json
 import os
 import re
+import shlex
 import threading
 import time
 from collections import Counter, defaultdict
@@ -76,6 +77,11 @@ CATCH_UP_REL = ("Posting an intent, and making an edit, are refused while the WA
                 "when you call wal_read.")
 CONFLICT = ("An intent or an edit is also refused if a teammate holds an open claim on the same file. wal_wait(files) "
             "waits until none of those files is claimed by a teammate (up to 10 minutes), so you can claim them then.")
+SUBSCRIBED = ("The WAL shows you what concerns you. Posting an intent, and making an edit, are refused while the WAL has "
+              "entries you haven't read about what you follow or about what you are claiming or changing; you are then "
+              "shown them. You follow what you have claimed, edited or read (with cat, sed, head, tail or grep), and what "
+              "you add with wal_subscribe(targets); wal_unsubscribe(targets) stops following. Other new entries are shown "
+              "only when you call wal_read.")
 RULES = {  # the ladder of wal2.LEVELS
     "L1": "Nothing checks that you do this: it is up to you.",
     "L2": CLAIM,
@@ -83,6 +89,7 @@ RULES = {  # the ladder of wal2.LEVELS
     "L4": CLAIM + " " + CATCH_UP,
     "L5": CLAIM + " " + CATCH_UP_REL + " " + CONFLICT,
     "L6": CLAIM + " " + CATCH_UP + " " + CONFLICT,
+    "L6s": CLAIM + " " + SUBSCRIBED + " " + CONFLICT,   # publish-subscribe catch-up (pull at the gates)
 }
 # --lock-grain function: claims on single functions (regions.py) instead of whole files
 WAL_TEXT_FN = """The team keeps a write-ahead log (WAL): an append-only record, shared by all of you, of what each agent intends to change and of every edit made with the edit tools. wal_read shows the entries you haven't seen (all=true shows every entry). wal_intend posts your intent: your plan, and what you will edit, as claims on single functions or on whole files (paths relative to /workspace/repo): "src/client.py::parse" is the function parse, "src/client.py::Client.send" the method send of the class Client, "src/client.py::Client" the class's own lines outside its methods, "src/client.py::<module>" the code outside any function or class (imports, constants, top-level statements), and "src/client.py" the whole file (needed to create, delete or rewrite a file). Name a function you are about to add as you will name it. E.g. {{"plan": "add a retry option to the HTTP client", "files": ["src/client.py::Client.send", "src/client.py::<module>", "src/config.py::load"]}}. wal_regions(path) lists a file's functions and classes with their lines, and the teammates' claims on them. Your intent claims those targets (shown in the WAL as repo.edit <target>); a new intent replaces your previous one. A claim is released when you post an intent without it, when you stop, or after {ttl} seconds without an edit under it. Every edit any of you makes is added to the WAL automatically, with its result; reading files and running commands don't need the WAL.
@@ -200,6 +207,10 @@ class Team:
         adapter = RegionAdapter(self) if self.grain == "function" else FileAdapter()
         self.log = (wal2.Log(level, adapter, self.wal_path, self.lock, self.event, t0=self.t0, claim_ttl=claim_ttl)
                     if level else None)
+        # L6s: what each agent follows, target (path, or path::name with function-level claims) -> how it came to
+        self.subs = {me: {} for me in self.ids}
+        if self.log and "subscribed_catchup" in self.log.rules:
+            self.log.subscriptions = self._followed
         channels = NO_CHANNELS if not level else NO_CHANNELS_WAL + "\n\n" + wal_text(level, claim_ttl, self.grain)
         self.agents = {}
         for me in self.ids:
@@ -244,6 +255,9 @@ class Team:
             return TIME_UP
         out = self.ws.bash(command, agent=me)
         self.event(me, "bash", command=str(command)[:300], discarded="[note] bash can't change" in out)
+        if self.log and "subscribed_catchup" in self.log.rules:
+            with self.lock:
+                self._follow(me, self._reads(command), "read")
         return out
 
     # ---- function-level claims -------------------------------------------------------------------------------------
@@ -261,6 +275,73 @@ class Team:
         for claims in (self.log.claims.values() if self.log else []):
             names.update(c.target.split("::", 1)[1] for c in claims if c.target.startswith(rel + "::"))
         return {f"{rel}::{n}" for n in names}
+
+    # ---- publish-subscribe catch-up (L6s) ---------------------------------------------------------------------------
+    def _follow(self, me, targets, how):
+        if self.log and "subscribed_catchup" in self.log.rules:
+            for t in targets:
+                self.subs[me].setdefault(t, how)
+
+    def _followed(self, me):
+        """The log's hook: what the agent follows, as targets [(app, api, path, ids)]."""
+        out = []
+        for t in list(self.subs[me]):
+            ids = (t,) if self.grain != "function" or "::" in t else tuple(self.file_ids(t))
+            out.append(("repo", "edit", "file", ids))
+        return out
+
+    _RANGE = re.compile(r"\bsed\s+-n\s+['\"]?(\d+)\s*,\s*(\d+)\s*p")
+    _HEAD = re.compile(r"\bhead\s+(?:-n\s*)?-?(\d+)\b")
+
+    def _reads(self, command):
+        """Files a bash command reads (heuristic: arguments that are files of the repository), as follow targets: the
+        whole file, or with function-level claims the functions a sed -n 'a,bp' or head -n N range covers."""
+        try:
+            words = shlex.split(str(command), comments=False)
+        except ValueError:
+            words = str(command).split()
+        out = []
+        for w in words:
+            w = w.strip(";|&()<>'\"")
+            if not w or w.startswith("-"):
+                continue
+            target, rel = self.ws._resolve(w)
+            if target is None or not target.is_file():
+                continue
+            if self.grain == "function":
+                text = self._read(target)
+                m, h = self._RANGE.search(command), self._HEAD.search(command)
+                span = (int(m.group(1)), int(m.group(2))) if m else (1, int(h.group(1))) if h else None
+                if text is not None and span:
+                    out += [f"{rel}::{n}" for n in regions.touched(rel, text, *span)]
+                    continue
+            out.append(rel)
+        return out
+
+    def _follow_tools(self, me):
+        def listing():
+            return ("You follow: " + ", ".join(sorted(self.subs[me]))) if self.subs[me] else "You follow nothing yet."
+
+        def change(targets, add):
+            targets = [targets] if isinstance(targets, str) else targets or []
+            for item in targets:
+                t, error = self._claim_target(item)
+                if error:
+                    return error
+                if add:
+                    self.subs[me][t] = "subscribed"
+                else:
+                    self.subs[me].pop(t, None)
+            return listing()
+        spec = {"targets": {"type": "array", "items": {"type": "string"},
+                            "description": "Files, or with function-level claims path::name targets, relative to /workspace/repo"}}
+        return {
+            "wal_subscribe": (lambda targets=None: change(targets, True), _schema(
+                "wal_subscribe", "Follow these files (or functions): the WAL then makes you read its entries about them "
+                "before you post or edit. Returns what you follow.", spec, ["targets"])),
+            "wal_unsubscribe": (lambda targets=None: change(targets, False), _schema(
+                "wal_unsubscribe", "Stop following these files (or functions). Returns what you follow.", spec, ["targets"])),
+        }
 
     def _refresh_whole(self, targets):
         """Function-level claims: a whole-file claim holds every region of its file, including regions named after it
@@ -350,6 +431,7 @@ class Team:
             self.event(me, "edit", tool=tool, file=rel, ok=ok, out=out[:300], **({"regions": changed} if changed else {}))
             if not ok:
                 raise EditFailed(out)
+            self._follow(me, changed or [rel], "edited")
             action.call = f"{tool} {out}"  # the change's entry: e.g. "replace_in_file src/x.py: replaced lines 3-5 ..."
             return out
         with self.lock:
@@ -377,7 +459,10 @@ class Team:
                     seen.add(t)
                     claims.append({"app": "repo", "api": "edit", "target": t})
             self._refresh_whole(c["target"] for c in claims)
-            return self.log.intend(me, plan, claims)
+            out = self.log.intend(me, plan, claims)
+            if out.startswith("Posted"):
+                self._follow(me, [c["target"] for c in claims], "claimed")
+            return out
 
         def wait(files=None, timeout=300):
             if self.expired:
@@ -416,6 +501,8 @@ class Team:
                            "description": "Every file you will edit or create, relative to /workspace/repo"}},
                 ["plan", "files"])),
         }
+        if "subscribed_catchup" in self.log.rules:
+            tools.update(self._follow_tools(me))
         if self.grain == "function":
             tools["wal_regions"] = (lambda path: self.regions_text(me, path), _schema(
                 "wal_regions", "List a file's functions, methods and classes as claim targets (path::name), with their "
@@ -580,6 +667,8 @@ class Team:
         comm["agent_stops"] = {a: (results.get(a) or {}).get("stop") for a in self.ids}
         comm["unmade_reminded"] = sum(e["kind"] == "unmade_reminder" for e in self.events)
         comm["sequential"], comm["order"] = self.sequential, self.order
+        if self.log and "subscribed_catchup" in self.log.rules:  # what each agent followed by the end, and how
+            comm["followed"] = {a: dict(Counter(self.subs[a].values())) for a in self.ids}
         if self.clock:  # times in comm and the trace are virtual; this is the real time the team took
             comm["sim_clock"], comm["real_team_seconds"] = repr(self.clock.latency), getattr(self, "real_seconds", None)
         comm["model_seconds"] = {a: round(ag.stats.get("model_seconds", 0), 1) for a, ag in self.agents.items()}
