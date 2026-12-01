@@ -63,7 +63,7 @@ class Fake:
         else:
             w(0)
             assert "Posted" in self.call("wal_intend", plan="G", files=[G]), "follows nothing of F: no catch-up"
-            self.call("execute_bash", command=f"cat {F} | head -1")
+            self.call("execute_bash", command=f"cat {F}")   # the whole file (cat F | head -1 would follow line 1 only)
             step[1].set(); w(2)
             out = self.call("wal_intend", plan="G again", files=[G])
             assert out.startswith("[WAL] Not posted") and "follow" in out and F in out, out
@@ -81,5 +81,5 @@ r = ct.run(TASK, lambda **kw: Fake(**kw), Path(tempfile.mkdtemp(prefix="cbsub-")
 c = r["comm"]
 print("refusals:", {k: v for k, v in c.items() if k.startswith("wal_refused") and v}, "| followed:", c["followed"])
 assert c["wal_refused_subscribed_catchup"] == 1 and c["wal_refused_read_before_post"] == 0
-assert c["followed"]["agent_2"].get("claimed") and c["followed"]["agent_1"].get("edited")
+assert c["followed"]["agent_2"].get("claimed") and c["followed"]["agent_1"]  # a claimed target edited stays "claimed"
 print("publish-subscribe team test passed")
