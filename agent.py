@@ -567,11 +567,13 @@ def main():
     ap.add_argument("--no-pause", action="store_true",
                     help="agent-driven: one activation may use the agent's whole budget, instead of pausing "
                          "after 12 calls until a teammate contacts it")
-    ap.add_argument("--wal-level", choices=["L1", "L2", "L3", "L4", "L5", "L6", "L7", "L4v0", "L4v0-strict"],
+    ap.add_argument("--wal-level", choices=["L1", "L2", "L3", "L4", "L5", "L6", "L6s", "L7", "L4v0", "L4v0-strict"],
                     help="appworld and cooperbench teams (--topology agent-driven): the write-ahead log of wal2.py at this "
                          "enforcement level (L1 nothing checked; L2 claims; L3 L2 + catch-up on relevant entries; L4 L2 + "
                          "catch-up on every entry; L5 L3 + a teammate's open claim on the same target refused; L6 L4 + the "
-                         "same; L7 (cooperbench): L6 with the agents taking turns, one at a time, so nothing runs "
+                         "same; L6s (cooperbench): L6 with publish-subscribe catch-up: an agent must read new entries "
+                         "about what it follows (claimed, edited, read, or subscribed to) before it posts or edits, "
+                         "the rest only on wal_read; L7 (cooperbench): L6 with the agents taking turns, one at a time, so nothing runs "
                          "concurrently; L4v0, L4v0-strict: earlier definitions, runs lad02-lad06); without it, no log (L0)")
     ap.add_argument("--sim-clock", action="store_true",
                     help="cooperbench teams: the simulated clock of vclock.py: each agent's model calls take the time "
@@ -650,13 +652,15 @@ def main():
         args.agents = 3
     if args.wal_level and not ((aw or cb) and args.topology == "agent-driven"):
         sys.exit("--wal-level is for AppWorld and CooperBench teams (--topology agent-driven); WorkBench uses --wal")
-    if cb and args.wal_level and args.wal_level not in ("L1", "L2", "L3", "L4", "L5", "L6", "L7"):
+    if cb and args.wal_level and args.wal_level not in ("L1", "L2", "L3", "L4", "L5", "L6", "L6s", "L7"):
         sys.exit("CooperBench teams have WAL levels L1-L7 (L4v0 and L4v0-strict are AppWorld's earlier definitions)")
+    if args.wal_level == "L6s" and not cb:
+        sys.exit("--wal-level L6s (publish-subscribe catch-up) is for CooperBench teams")
     if args.wal_level == "L7" and not cb:
         sys.exit("--wal-level L7 (agents taking turns) is for CooperBench teams")
     if args.seq_reverse and args.wal_level != "L7":
         sys.exit("--seq-reverse goes with --wal-level L7")
-    if args.lock_grain == "function" and not (cb and args.wal_level in ("L2", "L3", "L4", "L5", "L6", "L7")):
+    if args.lock_grain == "function" and not (cb and args.wal_level in ("L2", "L3", "L4", "L5", "L6", "L6s", "L7")):
         sys.exit("--lock-grain function is for CooperBench teams at a WAL level that checks claims (L2-L7)")
     if args.sim_clock and not (cb and args.topology == "agent-driven" and args.wal_level != "L7"):
         sys.exit("--sim-clock is for concurrent CooperBench teams (L7's agents take turns anyway)")
