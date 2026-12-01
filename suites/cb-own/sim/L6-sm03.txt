@@ -1,0 +1,5 @@
+--benchmark cooperbench --subset flash --context-total 131072 --repair-calls --topology agent-driven --comm none --wal-level L6 --sim-clock --sim-latency 0.06,8221,142.9 --offset 0 --limit 10 --tag sm03
+--benchmark cooperbench --subset flash --context-total 131072 --repair-calls --topology agent-driven --comm none --wal-level L6 --sim-clock --sim-latency 0.06,8221,142.9 --offset 10 --limit 10 --tag sm03
+--benchmark cooperbench --subset flash --context-total 131072 --repair-calls --topology agent-driven --comm none --wal-level L6 --sim-clock --sim-latency 0.06,8221,142.9 --offset 20 --limit 10 --tag sm03
+--benchmark cooperbench --subset flash --context-total 131072 --repair-calls --topology agent-driven --comm none --wal-level L6 --sim-clock --sim-latency 0.06,8221,142.9 --offset 30 --limit 10 --tag sm03
+--benchmark cooperbench --subset flash --context-total 131072 --repair-calls --topology agent-driven --comm none --wal-level L6 --sim-clock --sim-latency 0.06,8221,142.9 --offset 40 --limit 10 --tag sm03
