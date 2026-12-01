@@ -319,8 +319,15 @@ _cooperbench() {
         git -C "$src" checkout -q "$commit" || return 1
     fi
     if ! git -C "$src" apply --check -R "$patch" 2>/dev/null; then  # not applied yet, or an earlier version of it is
+        rm -f "$src/.git/index.lock"  # left by a git command a killed job interrupted
         git -C "$src" checkout -q -- . && git -C "$src" clean -qfd -- src  # back to the pinned commit (ignored files stay)
-        git -C "$src" apply "$patch" || { echo "cooperbench/apptainer.patch doesn't apply to $src" >&2; return 1; }
+        if ! git -C "$src" apply "$patch"; then
+            # still not clean (2026-12-01, neu315: 8 jobs failed here in seconds): start from a fresh clone
+            echo "==> CooperBench's source is in a bad state: cloning it again"
+            rm -rf "$src"
+            git clone -q https://github.com/cooperbench/CooperBench.git "$src" && git -C "$src" checkout -q "$commit" || return 1
+            git -C "$src" apply "$patch" || { echo "cooperbench/apptainer.patch doesn't apply to $src" >&2; return 1; }
+        fi
     fi
     if ! "$WORK/cooperbench-venv/bin/python" -c "import cooperbench.infra.apptainer" >/dev/null 2>&1; then
         echo "==> Installing CooperBench"
