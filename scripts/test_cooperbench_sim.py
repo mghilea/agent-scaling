@@ -97,8 +97,8 @@ assert intents[0]["agent"] == "agent_2", "virtually first, though slower in real
 waits = [e for e in tr["events"] if e["kind"] == "wal_wait"]
 stop2 = next(float(e["t"]) for e in tr["events"] if e["kind"] == "idle" and e["agent"] == "agent_2")
 assert len(waits) == 1 and waits[0]["agent"] == "agent_1" and waits[0]["free"], waits
-end_of_wait = float(waits[0]["t"]) + float(waits[0]["waited"])
-assert abs(end_of_wait - stop2) < 1.0, (waits, stop2)
+# the wait's event is stamped when it ends (as Log.wait's): at agent_2's stop, having begun at agent_1's refusal (~7)
+assert abs(float(waits[0]["t"]) - stop2) < 1.0 and abs(float(waits[0]["t"]) - float(waits[0]["waited"]) - 7) < 1.0, (waits, stop2)
 ts = [float(e["t"]) for e in tr["events"]]
 assert all(b >= a - 0.05 for a, b in zip(ts, ts[1:])), ts
 assert c["team_seconds"] > 30 and c["sim_clock"].startswith("Latency"), (c["team_seconds"], c.get("sim_clock"))
