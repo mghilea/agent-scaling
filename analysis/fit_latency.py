@@ -32,7 +32,8 @@ def add(seconds, tokens, setup):
 for tag in TAGS:
     for d in glob.glob(str(ROOT / "runs" / f"*-cooperbench-flash-gpt-oss-120b-{tag}")):
         setup = "single" if "-sas-" in d else "L7" if "-L7-" in d else "L6" if "-L6-" in d else "other"
-        for line in open(Path(d) / "results.jsonl"):
+        res = Path(d) / "results.jsonl"
+        for line in (open(res) if res.exists() else []):
             r = json.loads(line)
             if r.get("call_tokens"):
                 add(r.get("call_seconds"), r["call_tokens"], setup)

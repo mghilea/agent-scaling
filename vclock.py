@@ -16,9 +16,10 @@ deadline), 'done'. Ties go to the agent listed first.
 import threading
 import time
 
-# Latency on a dedicated server: C0 + new prompt tokens / PREFILL + completion tokens / DECODE (seconds). Defaults until
-# calibrated on runs with a server per agent (ow01-ow05: call_seconds and call_tokens): gpt-oss-120b on 2 L40s.
-C0, PREFILL, DECODE = 0.4, 5000.0, 110.0
+# Latency on a dedicated server: C0 + new prompt tokens / PREFILL + completion tokens / DECODE (seconds), fitted
+# 2026-12-01 by analysis/fit_latency.py on 48,357 calls of the runs with a server per agent (ow01-ow05: single, L6, L7):
+# gpt-oss-120b on 2 L40s, R^2 0.95, median error 0.08 s (median call 0.66 s).
+C0, PREFILL, DECODE = 0.06, 8221.0, 142.9
 
 
 class Latency:
