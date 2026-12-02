@@ -5,9 +5,9 @@
 #   bash scripts/cb_submit_own.sh              # every job
 #   bash scripts/cb_submit_own.sh ow01         # only the lines whose name contains ow01
 cd "$(dirname "$0")/.." || exit 1
-dir=suites/cb-own/main
+dir="${DIR:-suites/cb-own/main}"   # DIR=suites/cb-sep for the separable/coupled pairs
 filter="${1:-}"
-echo "# $(date '+%F %H:%M') own-server team-vs-single jobs (suites/cb-own/main${filter:+, $filter}), commit $(git rev-parse --short HEAD)" \
+echo "# $(date '+%F %H:%M') own-server jobs ($dir${filter:+, $filter}), commit $(git rev-parse --short HEAD)" \
     >> logs/cooperbench-jobids.txt
 while IFS=$'\t' read -r name servers gpus cpus mem limit; do
     [[ -n "$filter" && "$name" != *"$filter"* ]] && continue

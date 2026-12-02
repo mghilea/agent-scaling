@@ -28,6 +28,7 @@ arg = lambda k, d: sys.argv[sys.argv.index(k) + 1].split(",") if k in sys.argv e
 TAGS = arg("--tags", [f"ow0{i}" for i in range(1, 6)])
 SETUPS = arg("--setups", ["single", "L6", "L7"])
 CTX = "" if "--no-ctx" in sys.argv else "-ctx128k"
+SUBSET = arg("--subset", ["flash"])[0]   # e.g. --subset sep or coup (separable / coupled pairs, runs sc01-sc05)
 KIND = {"single": "sas-et-rc", "L0": "agent-driven-none-rc", **{f"L{i}": f"agent-driven-none-L{i}-rc" for i in range(1, 8)},
         "L6fn": "agent-driven-none-L6-fn-rc"}
 INFRA = ("error: CalledProcessError: Command '['apptainer'", "error: RuntimeError: building ")
@@ -158,13 +159,13 @@ def single_task(d, r):
     return {"dup_defs": defs, "dup_lines": dup_lines}
 
 
-print(f"code-level conflicts per task run (runs {', '.join(TAGS)}); in brackets, the share of task runs with any")
+print(f"code-level conflicts per task run ({SUBSET}, runs {', '.join(TAGS)}); in brackets, the share of task runs with any")
 cols = [("lost", "lost updates"), ("touched", "touched a teammate's lines"), ("stale", "stale edit failures"),
         ("dup_defs", "duplicate definitions"), ("cross_defs", "  of which by two agents"), ("dup_lines", "duplicate lines")]
 for setup in SETUPS:
     stats, skipped = [], 0
     for tag in TAGS:
-        for d in glob.glob(str(ROOT / "runs" / f"*-{KIND[setup]}{CTX}-cooperbench-flash-gpt-oss-120b-{tag}")):
+        for d in glob.glob(str(ROOT / "runs" / f"*-{KIND[setup]}{CTX}-cooperbench-{SUBSET}-gpt-oss-120b-{tag}")):
             f = Path(d, "results.jsonl")
             for line in (open(f) if f.exists() else []):
                 r = json.loads(line)
