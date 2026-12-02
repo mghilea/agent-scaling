@@ -1,4 +1,5 @@
-"""Offline test: the simulated clock at L0 (no log) and L6s (publish-subscribe catch-up), with scripted agents.
+"""Offline test: the simulated clock at L0 (no log), L6s (publish-subscribe catch-up) and L6 with function-level locks,
+with scripted agents.
 
     $COOPERBENCH_PYTHON scripts/test_cooperbench_sim_levels.py
 
@@ -63,13 +64,14 @@ class Fake:
         return {"final": "done", "stop": "final", "messages": self.messages, **self.stats}
 
 
-for level in (None, "L6s"):
-    r = ct.run(TASK, lambda **kw: Fake(**kw), Path(tempfile.mkdtemp(prefix="cbsimlv-")), level=level, latency=Secs())
+for level, grain in ((None, "file"), ("L6s", "file"), ("L6", "function")):
+    r = ct.run(TASK, lambda **kw: Fake(**kw), Path(tempfile.mkdtemp(prefix="cbsimlv-")), level=level, latency=Secs(),
+               grain=grain)
     ev, c = r["trace"]["events"], r["comm"]
     edits = [e for e in ev if e["kind"] == "edit" and e["ok"]]
     ts = [float(e["t"]) for e in ev]
-    print(level or "L0", "edits:", [(e["agent"], e["t"]) for e in edits], "| team", c["team_seconds"], "| real", c["real_team_seconds"])
+    print(level or "L0", grain, "edits:", [(e["agent"], e["t"]) for e in edits], "| team", c["team_seconds"], "| real", c["real_team_seconds"])
     assert len(edits) == 2 and edits[0]["agent"] == "agent_2", edits
     assert all(b >= a - 0.05 for a, b in zip(ts, ts[1:])), ts
     assert c["sim_clock"].startswith("Latency") and c["team_seconds"] > c["real_team_seconds"]
-print("simulated clock at L0 and L6s passed")
+print("simulated clock at L0, L6s and L6 with function locks passed")
