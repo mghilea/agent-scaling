@@ -55,7 +55,8 @@ class Fake:
         if "wal_intend" in self.tools:
             self.tools["wal_read"][0]()
             self.model()
-            assert "Posted" in self.tools["wal_intend"][0](plan="edit", files=[f])
+            if "Posted" not in self.tools["wal_intend"][0](plan="edit", files=[f]):  # L6: shown newer entries first
+                assert "Posted" in self.tools["wal_intend"][0](plan="edit", files=[f])
         self.model()
         first = self.tools["execute_bash"][0](command=f"head -1 {f}").splitlines()[0]
         out = self.tools["replace_in_file"][0](path=f, old=first, new=f"{first}\n# by {self.name}")
@@ -69,7 +70,9 @@ for level, grain in ((None, "file"), ("L6s", "file"), ("L6", "function")):
                grain=grain)
     ev, c = r["trace"]["events"], r["comm"]
     edits = [e for e in ev if e["kind"] == "edit" and e["ok"]]
-    ts = [float(e["t"]) for e in ev]
+    # every action but a command is instantaneous: in log order, their times never go back (a command is stamped with
+    # its start but logged when it ends, so teammates' actions during it come first)
+    ts = [float(e["t"]) for e in ev if e["kind"] != "bash"]
     print(level or "L0", grain, "edits:", [(e["agent"], e["t"]) for e in edits], "| team", c["team_seconds"], "| real", c["real_team_seconds"])
     assert len(edits) == 2 and edits[0]["agent"] == "agent_2", edits
     assert all(b >= a - 0.05 for a, b in zip(ts, ts[1:])), ts
