@@ -1,0 +1,175 @@
+{
+ "description": "Separable candidates: clean merge, different functions, >= 10 lines apart (scripts/cb_make_sep_subsets.py)",
+ "tasks": [
+  {
+   "repo": "dottxt_ai_outlines_task",
+   "task_id": 1655,
+   "pairs": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     5
+    ],
+    [
+     1,
+     7
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     1,
+     10
+    ]
+   ]
+  },
+  {
+   "repo": "dspy_task",
+   "task_id": 8563,
+   "pairs": [
+    [
+     3,
+     5
+    ]
+   ]
+  },
+  {
+   "repo": "go_chi_task",
+   "task_id": 56,
+   "pairs": [
+    [
+     3,
+     4
+    ]
+   ]
+  },
+  {
+   "repo": "pallets_click_task",
+   "task_id": 2800,
+   "pairs": [
+    [
+     1,
+     6
+    ],
+    [
+     1,
+     5
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     4
+    ]
+   ]
+  },
+  {
+   "repo": "pallets_click_task",
+   "task_id": 2956,
+   "pairs": [
+    [
+     7,
+     8
+    ],
+    [
+     1,
+     8
+    ],
+    [
+     2,
+     8
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     3,
+     8
+    ]
+   ]
+  },
+  {
+   "repo": "pallets_jinja_task",
+   "task_id": 1559,
+   "pairs": [
+    [
+     6,
+     8
+    ],
+    [
+     7,
+     8
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     1,
+     8
+    ],
+    [
+     2,
+     8
+    ]
+   ]
+  },
+  {
+   "repo": "pallets_jinja_task",
+   "task_id": 1621,
+   "pairs": [
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     5
+    ],
+    [
+     3,
+     7
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     3,
+     4
+    ]
+   ]
+  },
+  {
+   "repo": "pillow_task",
+   "task_id": 25,
+   "pairs": [
+    [
+     1,
+     4
+    ],
+    [
+     1,
+     3
+    ]
+   ]
+  },
+  {
+   "repo": "pillow_task",
+   "task_id": 290,
+   "pairs": [
+    [
+     1,
+     4
+    ]
+   ]
+  }
+ ]
+}
