@@ -99,12 +99,12 @@ _agent_setup() {
     # A venv the purge emptied (or one left half-built) can't be repaired: uv stops at the packages' missing
     # metadata. So unless vllm imports, start over, with an empty download cache as well: the cache may have lost
     # files too, and uv hardlinks from it, which would give the new venv the old files' dates.
-    if [[ ! -x "$WORK/venv/bin/vllm" ]] || ! "$WORK/venv/bin/python" -c "import vllm" >/dev/null 2>&1; then
+    if [[ ! -x "$WORK/venv/bin/vllm" ]] || ! "$WORK/venv/bin/python" -c "import vllm, vllm.entrypoints.openai.api_server" >/dev/null 2>&1; then
         echo "==> Installing vLLM $vllm_version (takes a few minutes on a fresh node)"
         rm -rf "$WORK/venv" "$WORK/uv-cache"
         uv venv --python 3.12 "$WORK/venv" || { exec {lock}>&-; return 1; }
         uv pip install --python "$WORK/venv/bin/python" "vllm==$vllm_version" || { exec {lock}>&-; return 1; }
-        if [[ ! -x "$WORK/venv/bin/vllm" ]] || ! "$WORK/venv/bin/python" -c "import vllm" >/dev/null 2>&1; then
+        if [[ ! -x "$WORK/venv/bin/vllm" ]] || ! "$WORK/venv/bin/python" -c "import vllm, vllm.entrypoints.openai.api_server" >/dev/null 2>&1; then
             echo "vLLM install is broken in $WORK/venv" >&2; exec {lock}>&-; return 1
         fi
     fi
@@ -313,6 +313,12 @@ _cooperbench() {
     export COOPERBENCH_SRC="$src" COOPERBENCH_BIN="$WORK/cooperbench-venv/bin/cooperbench" COOPERBENCH_PYTHON="$WORK/cooperbench-venv/bin/python"
     export APPTAINER_CACHEDIR="$WORK/cooperbench/apptainer-cache" APPTAINER_TMPDIR="$WORK/cooperbench/apptainer-tmp"
     mkdir -p "$APPTAINER_CACHEDIR" "$APPTAINER_TMPDIR" || return 1
+    # /scratch deletes files more than two weeks old but keeps directories: a source checked out then loses its .git
+    # and its unchanged files while the files our patch rewrote survive (2026-12-02: neu307, neu315). Start again then.
+    if [[ -d "$src" ]] && ! git -C "$src" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+        echo "==> CooperBench's source is incomplete (/scratch removed its old files): cloning it again"
+        rm -rf "$src"
+    fi
     if [[ ! -d "$src/.git" ]]; then
         echo "==> Cloning CooperBench ($commit)"
         git clone -q https://github.com/cooperbench/CooperBench.git "$src" || return 1
@@ -329,7 +335,10 @@ _cooperbench() {
             git -C "$src" apply "$patch" || { echo "cooperbench/apptainer.patch doesn't apply to $src" >&2; return 1; }
         fi
     fi
-    if ! "$WORK/cooperbench-venv/bin/python" -c "import cooperbench.infra.apptainer" >/dev/null 2>&1; then
+    # the modules a run imports (the evaluation's included), not only the one the patch adds: a venv whose old files
+    # /scratch removed fails here and is built again
+    if ! "$WORK/cooperbench-venv/bin/python" -c "import cooperbench.infra.apptainer, cooperbench.eval.backends, openai" \
+            >/dev/null 2>&1; then
         echo "==> Installing CooperBench"
         rm -rf "$WORK/cooperbench-venv"
         uv venv -q --python 3.12 "$WORK/cooperbench-venv" || return 1
