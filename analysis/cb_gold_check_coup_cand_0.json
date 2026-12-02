@@ -1,0 +1,92 @@
+[
+ {
+  "id": "dottxt_ai_outlines_task-1655-f4-f7",
+  "f4_own": true,
+  "f7_own": true,
+  "combined": [
+   true,
+   true
+  ]
+ },
+ {
+  "id": "dottxt_ai_outlines_task-1655-f4-f5",
+  "f4_own": true,
+  "f5_own": true,
+  "combined": [
+   true,
+   true
+  ]
+ },
+ {
+  "id": "dottxt_ai_outlines_task-1655-f7-f10",
+  "f7_own": true,
+  "f10_own": true,
+  "combined": [
+   true,
+   true
+  ]
+ },
+ {
+  "id": "dottxt_ai_outlines_task-1655-f2-f7",
+  "f2_own": true,
+  "f7_own": true,
+  "combined": [
+   true,
+   true
+  ]
+ },
+ {
+  "id": "dottxt_ai_outlines_task-1655-f4-f10",
+  "f4_own": true,
+  "f10_own": true,
+  "combined": [
+   true,
+   true
+  ]
+ },
+ {
+  "id": "dspy_task-8563-f2-f5",
+  "f2_own": true,
+  "f5_own": true,
+  "combined": [
+   true,
+   true
+  ]
+ },
+ {
+  "id": "go_chi_task-56-f1-f4",
+  "f1_own": true,
+  "f4_own": true,
+  "combined": [
+   false,
+   true
+  ]
+ },
+ {
+  "id": "pallets_click_task-2800-f2-f7",
+  "f2_own": true,
+  "f7_own": true,
+  "combined": [
+   true,
+   true
+  ]
+ },
+ {
+  "id": "pallets_click_task-2800-f2-f3",
+  "f2_own": true,
+  "f3_own": true,
+  "combined": [
+   true,
+   true
+  ]
+ },
+ {
+  "id": "pallets_click_task-2800-f1-f3",
+  "f1_own": true,
+  "f3_own": true,
+  "combined": [
+   true,
+   true
+  ]
+ }
+]

@@ -1,0 +1,92 @@
+[
+ {
+  "id": "pallets_click_task-2800-f1-f4",
+  "f1_own": true,
+  "f4_own": true,
+  "combined": [
+   true,
+   true
+  ]
+ },
+ {
+  "id": "pallets_click_task-2956-f7-f8",
+  "f7_own": true,
+  "f8_own": true,
+  "combined": [
+   true,
+   true
+  ]
+ },
+ {
+  "id": "pallets_click_task-2956-f1-f8",
+  "f1_own": true,
+  "f8_own": true,
+  "combined": [
+   true,
+   true
+  ]
+ },
+ {
+  "id": "pallets_click_task-2956-f2-f8",
+  "f2_own": true,
+  "f8_own": true,
+  "combined": [
+   true,
+   true
+  ]
+ },
+ {
+  "id": "pallets_click_task-2956-f5-f8",
+  "f5_own": true,
+  "f8_own": true,
+  "combined": [
+   true,
+   true
+  ]
+ },
+ {
+  "id": "pallets_click_task-2956-f3-f8",
+  "f3_own": true,
+  "f8_own": true,
+  "combined": [
+   true,
+   true
+  ]
+ },
+ {
+  "id": "pallets_jinja_task-1559-f6-f8",
+  "f6_own": true,
+  "f8_own": true,
+  "combined": [
+   true,
+   true
+  ]
+ },
+ {
+  "id": "pallets_jinja_task-1559-f7-f8",
+  "f7_own": true,
+  "f8_own": true,
+  "combined": [
+   true,
+   true
+  ]
+ },
+ {
+  "id": "pallets_jinja_task-1559-f5-f8",
+  "f5_own": true,
+  "f8_own": true,
+  "combined": [
+   true,
+   true
+  ]
+ },
+ {
+  "id": "pallets_jinja_task-1559-f1-f8",
+  "f1_own": true,
+  "f8_own": true,
+  "combined": [
+   true,
+   true
+  ]
+ }
+]
