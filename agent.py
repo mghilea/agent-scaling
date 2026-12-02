@@ -597,6 +597,10 @@ def main():
                     help="tokens of context for the whole setup: a single agent gets all of it, each agent of an "
                          "N-agent team 1/N (cooperbench). An agent whose conversation would no longer fit drops its "
                          "oldest tool outputs. Default: no limit beyond the server's")
+    ap.add_argument("--context-per-agent", type=int,
+                    help="tokens of context for every agent, a team's each (cooperbench): an agent whose conversation "
+                         "would no longer fit drops its oldest tool outputs, as with --context-total, which splits one "
+                         "window among a team instead")
     ap.add_argument("--agents", type=int,
                     help="multi-agent: number of worker agents (default 3, as in the paper; cooperbench teams have one "
                          "agent per feature of the task instead)")
@@ -664,6 +668,10 @@ def main():
         sys.exit("--lock-grain function is for CooperBench teams at a WAL level that checks claims (L2-L7)")
     if args.sim_clock and not (cb and args.topology == "agent-driven" and args.wal_level != "L7"):
         sys.exit("--sim-clock is for concurrent CooperBench teams (L7's agents take turns anyway)")
+    if args.context_total and args.context_per_agent:
+        sys.exit("--context-total (one window split among a team) or --context-per-agent (a window each), not both")
+    if args.context_per_agent and not cb:
+        sys.exit("--context-per-agent is for --benchmark cooperbench")
     if args.context_total and not cb:
         sys.exit("--context-total is for --benchmark cooperbench (its teams split it among their agents)")
     if args.edit_tools and not cb:
@@ -681,8 +689,8 @@ def main():
         sys.exit("--split needs --benchmark browsecomp, a multi-agent topology, and one part per agent (--agents)")
 
     claude = (args.model or "").startswith("claude-")  # an Anthropic API model instead of the local vLLM server
-    if args.context_total and claude:
-        sys.exit("--context-total is implemented for the vLLM agent only")
+    if (args.context_total or args.context_per_agent) and claude:
+        sys.exit("--context-total and --context-per-agent are implemented for the vLLM agent only")
     if claude:
         import claude_agent
         if bc:
@@ -724,6 +732,7 @@ def main():
     topo_name += "-cfirst" if aw and driven and args.team_complete == "first" else ""
     kind = "ask" if args.ask else ("sas" if not multi else topo_name) + ("-et" if cb and not multi and args.edit_tools else "") + \
         ("-rc" if args.repair_calls else "") + (f"-ctx{args.context_total // 1024}k" if args.context_total else "") + \
+        (f"-cpa{args.context_per_agent // 1024}k" if args.context_per_agent else "") + \
         ("-sim" if args.sim_clock else "") + \
         ("-workbench" if wb else "-browsecomp" if bc else f"-appworld-{args.dataset}" if aw else f"-cooperbench-{args.subset}" if cb else "")
     # A run's directory is named by the second it starts. Several runs started together (suite.sbatch's chunks of one
@@ -744,6 +753,8 @@ def main():
         server = kwargs.pop("server", 0)        # --base-urls: which model server this agent uses
         if args.context_total and not claude:
             kwargs["context_limit"] = args.context_total // team_size
+        elif args.context_per_agent and not claude:
+            kwargs["context_limit"] = args.context_per_agent
         if claude:
             return claude_agent.ClaudeAgent(client, args.model, budget, max_turns=args.max_turns, effort=args.effort,
                                             verbose=not args.quiet, fallbacks=not args.no_fallbacks,
@@ -885,7 +896,8 @@ def main():
                "out_of_calls": r.get("out_of_calls", int(r["stop"] == "max_turns")),
                **({"paused": r["paused"]} if "paused" in r else {}),
                **{k: r[k] for k in ("dollars", "cache_read_tokens", "cache_write_tokens", "fallbacks", "refusals") if k in r},
-               **{k: r[k] for k in ("max_prompt_tokens", "context_drops") if args.context_total and k in r},
+               **{k: r[k] for k in ("max_prompt_tokens", "context_drops")
+                  if (args.context_total or args.context_per_agent) and k in r},
                # single agent: model time (seconds per call, in order); teams have theirs per agent in comm and the trace
                **({"model_seconds": round(r["model_seconds"], 1), "call_seconds": r.get("call_seconds"),
                    "call_tokens": r.get("call_tokens"), "work_seconds": r.get("work_seconds")} if cb and "model_seconds" in r and not cb_team else {}),

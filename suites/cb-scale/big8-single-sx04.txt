@@ -1,0 +1,2 @@
+--benchmark cooperbench --subset big8 --context-per-agent 131072 --repair-calls --edit-tools --max-turns 800 --offset 0 --limit 5 --tag sx04
+--benchmark cooperbench --subset big8 --context-per-agent 131072 --repair-calls --edit-tools --max-turns 800 --offset 5 --limit 5 --tag sx04
