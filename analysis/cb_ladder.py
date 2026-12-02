@@ -46,6 +46,23 @@ if OWN:
     SETUPS = {**{k: SETUPS[k] for k in ("single", "L6", "L7")}, "L6fn": "agent-driven-none-L6-fn-rc"}
 if CTX:
     SETUPS = {k: v + "-ctx128k" for k, v in SETUPS.items()}
+# --sim: the concurrent teams ran on the simulated clock (runs sc01-sc05 on sep/coup, 2026-12-02): their kinds end in
+# -sim. Every setup's time is then on the dedicated-server scale: the clock's for those teams; for single and L7 (no
+# concurrency) their working time with each model call's real duration replaced by its dedicated-server latency.
+SIM = "--sim" in sys.argv
+if SIM:
+    SETUPS = {k: v + ("-sim" if k in ("L0", "L6", "L6fn", "L6s") else "") for k, v in SETUPS.items()}
+sys.path.insert(0, str(ROOT))
+import vclock  # noqa: E402
+
+
+def dedicated(seconds, calls):
+    """Working time with each call's real duration replaced by its dedicated-server latency. calls: {agent: (call
+    seconds, call tokens)}; agents one at a time (single, L7)."""
+    lat = vclock.Latency()
+    real = sum(sum(cs) for cs, _ in calls.values())
+    virtual = sum(lat(a, p, c) for a, (_, toks) in calls.items() for p, c in toks)
+    return seconds - real + virtual
 RULES = ["intent", "relevant_catchup", "read_before_post", "read_before_write", "no_conflict"]
 
 
@@ -85,6 +102,8 @@ def per_task(d, r):
     model = sum((c or {}).get("model_seconds", {}).values()) if c else r.get("model_seconds")
     if work is not None:
         s["work_min"] = work / 60
+        if SIM and not c and r.get("call_tokens"):  # single agent: put on the dedicated-server scale
+            s["vwork_min"] = dedicated(work, {"agent": (r.get("call_seconds") or [], r["call_tokens"])}) / 60
     if model:
         s["model_min"] = model / 60
     if CTX:  # single agent: its own row; team: the comm's totals over agents
@@ -97,6 +116,10 @@ def per_task(d, r):
               **{f"ref_{k}": c.get(f"wal_refused_{k}", 0) for k in RULES}})
     tr = json.load(open(d / "traces" / f"{r['id']}.json"))
     ev = tr["events"]
+    if SIM:  # teams on the clock: already dedicated-server time; L7: from its logged calls
+        s["vwork_min"] = (c.get("team_seconds", 0) if c.get("sim_clock") else dedicated(
+            c.get("team_seconds", 0), {a: (tr.get("call_seconds", {}).get(a, []), toks)
+                                       for a, toks in (tr.get("call_tokens") or {}).items()})) / 60
     waits = [e for e in ev if e["kind"] == "wal_wait"]
     s.update({"waits": len(waits), "wait_s": sum(e["waited"] for e in waits)})
     writers = {e["agent"] for e in ev if e["kind"] == "edit" and e["ok"]}
@@ -129,7 +152,9 @@ for subset in SUBSETS:
                "calls": mean("calls"), "tokens_k": round(mean("tokens_k")), "seconds": round(mean("seconds")),
                **({"work_min": round(mean("work_min"), 1), "work_min_median": round(st.median(s["work_min"] for s in stats if "work_min" in s), 1)}
                   if any("work_min" in s for s in stats) else {}),
-               **({"model_min": round(mean("model_min"), 1)} if any("model_min" in s for s in stats) else {})}
+               **({"model_min": round(mean("model_min"), 1)} if any("model_min" in s for s in stats) else {}),
+               **({"vwork_min": round(mean("vwork_min"), 1), "vwork_min_median": round(st.median(s["vwork_min"] for s in stats if "vwork_min" in s), 1)}
+                  if any("vwork_min" in s for s in stats) else {})}
         if CTX:
             row.update(drops=mean("drops"), max_pk=round(mean("max_pk"), 1),
                        trimmed=round(agents["trimmed"] / agents["agents"], 3) if agents["agents"] else None)
@@ -169,11 +194,12 @@ if "--tags" not in sys.argv and "--subsets" not in sys.argv:
     (ROOT / "analysis" / f"{pname}.json").write_text(json.dumps(paired, indent=1))
 cols = ["runs", "tasks", "errored", "solved", "solved_sd", "features", "edits", "crossed", "overwrites", "no_edit_agents",
         *(f"ref_{k}" for k in RULES), "waits", "wait_s", "unmade_end", "team_s", "calls", "tokens_k",
-        *(["drops", "trimmed", "max_pk"] if CTX else []), *(["work_min", "work_min_median", "model_min"] if OWN else [])]
+        *(["drops", "trimmed", "max_pk"] if CTX else []), *(["work_min", "work_min_median", "model_min"] if OWN else []), *(["vwork_min", "vwork_min_median"] if SIM else [])]
 short = {"errored": "err", "solved_sd": "sd", "features": "feats", "overwrites": "overwr", "no_edit_agents": "no_edit",
          "ref_intent": "r_int", "ref_relevant_catchup": "r_rel", "ref_read_before_post": "r_post",
          "ref_read_before_write": "r_write", "ref_no_conflict": "r_confl", "unmade_end": "unmade", "tokens_k": "tok_k",
-         "work_min": "work_m", "work_min_median": "work_md", "model_min": "model_m"}
+         "work_min": "work_m", "work_min_median": "work_md", "model_min": "model_m", "vwork_min": "ded_m",
+         "vwork_min_median": "ded_md"}
 print(f"gpt-oss-120b, CooperBench {' and '.join(SUBSETS)} (pairs: 2-agent teams; triples: 3-agent teams); per task unless noted")
 print(f"{'':13s}" + "".join(f"{short.get(c, c):>8s}" for c in cols))
 for name, row in out.items():

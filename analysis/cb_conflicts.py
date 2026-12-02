@@ -29,6 +29,7 @@ TAGS = arg("--tags", [f"ow0{i}" for i in range(1, 6)])
 SETUPS = arg("--setups", ["single", "L6", "L7"])
 CTX = "" if "--no-ctx" in sys.argv else "-ctx128k"
 SUBSET = arg("--subset", ["flash"])[0]   # e.g. --subset sep or coup (separable / coupled pairs, runs sc01-sc05)
+SIM = "--sim" in sys.argv   # the concurrent teams' runs ended in -sim (the simulated clock)
 KIND = {"single": "sas-et-rc", "L0": "agent-driven-none-rc", **{f"L{i}": f"agent-driven-none-L{i}-rc" for i in range(1, 8)},
         "L6fn": "agent-driven-none-L6-fn-rc"}
 INFRA = ("error: CalledProcessError: Command '['apptainer'", "error: RuntimeError: building ")
@@ -165,7 +166,7 @@ cols = [("lost", "lost updates"), ("touched", "touched a teammate's lines"), ("s
 for setup in SETUPS:
     stats, skipped = [], 0
     for tag in TAGS:
-        for d in glob.glob(str(ROOT / "runs" / f"*-{KIND[setup]}{CTX}-cooperbench-{SUBSET}-gpt-oss-120b-{tag}")):
+        for d in glob.glob(str(ROOT / "runs" / f"*-{KIND[setup]}{CTX}{'-sim' if SIM and setup in ('L0', 'L6', 'L6fn', 'L6s') else ''}-cooperbench-{SUBSET}-gpt-oss-120b-{tag}")):
             f = Path(d, "results.jsonl")
             for line in (open(f) if f.exists() else []):
                 r = json.loads(line)
