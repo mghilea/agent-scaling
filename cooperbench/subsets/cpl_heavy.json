@@ -1,0 +1,173 @@
+{
+ "description": "Heavy coupling: the same files, a function in common (scripts/cb_make_coupling_subsets.py). Feature ids only.",
+ "tasks": [
+  {
+   "repo": "dottxt_ai_outlines_task",
+   "task_id": 1706,
+   "pairs": [
+    [
+     3,
+     4
+    ],
+    [
+     6,
+     8
+    ],
+    [
+     1,
+     6
+    ],
+    [
+     1,
+     8
+    ],
+    [
+     2,
+     3
+    ]
+   ]
+  },
+  {
+   "repo": "dspy_task",
+   "task_id": 8394,
+   "pairs": [
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     5
+    ],
+    [
+     2,
+     5
+    ]
+   ]
+  },
+  {
+   "repo": "dspy_task",
+   "task_id": 8587,
+   "pairs": [
+    [
+     3,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     4,
+     6
+    ],
+    [
+     3,
+     4
+    ]
+   ]
+  },
+  {
+   "repo": "go_chi_task",
+   "task_id": 27,
+   "pairs": [
+    [
+     1,
+     2
+    ],
+    [
+     1,
+     4
+    ],
+    [
+     2,
+     4
+    ]
+   ]
+  },
+  {
+   "repo": "go_chi_task",
+   "task_id": 56,
+   "pairs": [
+    [
+     2,
+     3
+    ]
+   ]
+  },
+  {
+   "repo": "pallets_click_task",
+   "task_id": 2800,
+   "pairs": [
+    [
+     4,
+     6
+    ],
+    [
+     1,
+     3
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     4,
+     5
+    ]
+   ]
+  },
+  {
+   "repo": "react_hook_form_task",
+   "task_id": 85,
+   "pairs": [
+    [
+     2,
+     4
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     1,
+     3
+    ]
+   ]
+  },
+  {
+   "repo": "react_hook_form_task",
+   "task_id": 153,
+   "pairs": [
+    [
+     2,
+     3
+    ],
+    [
+     4,
+     5
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     4,
+     6
+    ],
+    [
+     3,
+     5
+    ]
+   ]
+  }
+ ]
+}

@@ -102,4 +102,45 @@ got = {n: (a, b) for n, a, b in R.regions("p.rs", RS)}
 assert got == {"Point": (3, 7), "Point.new": (10, 12), "Point.norm": (14, 16), "Point.fmt": (20, 22), "main": (25, 25)}, got
 assert R.touched("p.rs", RS, 9, 9) == {"<module>"}  # the impl line itself: outside any method
 assert R.names("README.md", "text") == ["<module>"]
+
+# TypeScript: top-level declarations (doc comments included, braces in them ignored), class methods, anonymous defaults
+TS = """import { a } from './a';
+
+/**
+ * Doc with braces { and ``` fences.
+ */
+export function foo(x: number): number {
+  if (x) {
+    return 1;
+  }
+  return 2;
+}
+
+export type Props<T> = Partial<{
+  a: string;
+}>;
+
+export type Mode = 'a' | 'b';
+
+export class C extends B {
+  private n = 0;
+  constructor(a: number) {
+    super(a);
+  }
+  static make() {
+    return new C(1);
+  }
+}
+"""
+got = {n: (a, b) for n, a, b in R.regions("x.ts", TS)}
+assert got == {"foo": (3, 11), "Props": (13, 15), "Mode": (17, 17), "C": (19, 27), "C.constructor": (21, 23),
+               "C.make": (24, 26)}, got
+assert R.regions("d.ts", "export default <T>(\n  a: T,\n) => {\n  return a;\n};\n") == [("default", 1, 5)]
+
+# changed(): the regions of the lines an edit removes, rewrites or adds; kept lines and blank lines don't count
+B = "import os\n\n\ndef a():\n    return 1\n\n\ndef b():\n    return 2\n"
+assert R.changed("x.py", B, B.replace("    return 1\n", "    return 1\n\n\ndef new():\n    pass\n")) == {"new"}
+assert R.changed("x.py", B, B.replace("return 2", "return 3").replace("import os", "import os, sys")) == {"<module>", "b"}
+assert R.changed("x.py", None, B) == R.changed("x.py", B, None) == {"<module>", "a", "b"}
+assert R.changed("x.py", B, B.replace("    return 1\n", "    return 1\n    # done\n")) == {"a"}  # a trailing comment
 print("regions test passed")

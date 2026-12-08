@@ -235,6 +235,7 @@ _TS_TOP = re.compile(r"^(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:async\s+)
                      r"|(?:const|let|var)\s+(?:enum\s+)?(?P<v>[A-Za-z_$][\w$]*)|interface\s+(?P<i>[A-Za-z_$][\w$]*)"
                      r"|type\s+(?P<t>[A-Za-z_$][\w$]*)|enum\s+(?P<e>[A-Za-z_$][\w$]*)"
                      r"|(?:namespace|module)\s+(?P<n>[A-Za-z_$][\w$]*))")
+_TS_DEFAULT = re.compile(r"^export\s+default\s+(?:async\s+)?(?:<|\(|function\s*\*?\s*\(|[A-Za-z_$][\w$]*\s*=>)")  # anonymous
 _TS_METHOD = re.compile(r"^(\s+)(?:(?:public|private|protected|static|readonly|async|override|abstract|declare|get|set)\s+)*"
                         r"\*?\s*(?:#)?([A-Za-z_$][\w$]*)\s*[?!]?\s*(?:<[^>]*>)?\s*\(")
 _TS_NOT_METHOD = {"if", "for", "while", "switch", "catch", "return", "typeof", "new", "await", "super", "with", "do",
@@ -249,13 +250,36 @@ def _ts_strip(line):
     return line.split("//", 1)[0]
 
 
+def _ts_code(lines):
+    """The lines with comments (// and multi-line /* */) and string literals blanked, for counting brackets."""
+    out, in_comment = [], False
+    for line in lines:
+        code, k = "", 0
+        while k < len(line):
+            if in_comment:
+                e = line.find("*/", k)
+                if e < 0:
+                    k = len(line)
+                else:
+                    in_comment, k = False, e + 2
+                continue
+            b = line.find("/*", k)
+            if b < 0:
+                code += line[k:]
+                break
+            code += line[k:b]
+            in_comment, k = True, b + 2
+        out.append(_ts_strip(code))
+    return out
+
+
 def _ts_block_end(lines, i):
     """Last line (0-based) of the declaration that starts at line i: its braces (and brackets and parentheses) balance;
     a ';' at depth 0, or a line at depth 0 that the next line doesn't continue, ends one without a body."""
     depth, opened = 0, False
     for j in range(i, len(lines)):
-        s = _ts_strip(lines[j])
-        for k, ch in enumerate(s):
+        s = lines[j]
+        for ch in s:
             if ch in "{([":
                 depth, opened = depth + 1, True
             elif ch in "})]":
@@ -264,30 +288,34 @@ def _ts_block_end(lines, i):
                 return j
         if depth <= 0 and opened:
             nxt = lines[j + 1].lstrip() if j + 1 < len(lines) else ""
-            if not nxt.startswith((".", "?", ":", "|", "&", "=>", "as ", "satisfies ")) \
+            if not nxt.startswith((".", "?", ":", "|", "&", "=>", ">", "as ", "satisfies ")) \
                     and not s.rstrip().endswith(("=", "=>", ",", "|", "&", "(")):
                 return j
         if depth <= 0 and not opened and not s.rstrip().endswith(("=", "=>", ",", "|", "&", "(", "<")) and s.strip():
             nxt = lines[j + 1].lstrip() if j + 1 < len(lines) else ""
-            if not nxt.startswith((".", "?", ":", "|", "&", "=>", "{", "(", "<")):
+            if not nxt.startswith((".", "?", ":", "|", "&", "=>", "{", "(", "<", ">")):
                 return j
     return len(lines) - 1
 
 
 def _ts(text):
-    lines = text.split("\n")
+    raw = text.split("\n")
+    lines = _ts_code(raw)   # brackets are counted on these; declarations are matched on them too (not in comments)
     out, i = [], 0
     while i < len(lines):
         m = _TS_TOP.match(lines[i])
-        if not m:
+        if m:
+            kind = next(k for k in "fcvitne" if m.group(k))
+            name = m.group(kind)
+        elif _TS_DEFAULT.match(lines[i]):
+            kind, name = "f", "default"
+        else:
             i += 1
             continue
-        kind = next(k for k in "fcvitn e".replace(" ", "") if m.group(k))
-        name = m.group(kind)
         end = _ts_block_end(lines, i)
         start = i
-        while start > 0 and lines[start - 1].strip().startswith(("@", "/**", "*", "*/", "//")) \
-                and not lines[start - 1].startswith(("}", ")")):
+        while start > 0 and raw[start - 1].strip().startswith(("@", "/**", "*", "*/", "//")) \
+                and not raw[start - 1].startswith(("}", ")")):
             start -= 1
         out.append((name, start + 1, end + 1))
         if kind == "c":   # methods directly in the class body

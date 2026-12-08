@@ -1,0 +1,111 @@
+{
+ "description": "Every feature of each codebase task with medium-coupled pairs (partial file overlap), as one group: for scripts/cb_gold_check.py (each feature's reference alone, and the task's combined reference), to pick the heavy/medium/separable sets (scripts/cb_make_coupling_subsets.py). Feature ids only.",
+ "tasks": [
+  {
+   "repo": "dspy_task",
+   "task_id": 8394,
+   "groups": [
+    [
+     1,
+     2,
+     3,
+     4,
+     5
+    ]
+   ]
+  },
+  {
+   "repo": "dspy_task",
+   "task_id": 8587,
+   "groups": [
+    [
+     1,
+     2,
+     3,
+     4,
+     5,
+     6
+    ]
+   ]
+  },
+  {
+   "repo": "go_chi_task",
+   "task_id": 27,
+   "groups": [
+    [
+     1,
+     2,
+     3,
+     4
+    ]
+   ]
+  },
+  {
+   "repo": "go_chi_task",
+   "task_id": 56,
+   "groups": [
+    [
+     1,
+     2,
+     3,
+     4,
+     5
+    ]
+   ]
+  },
+  {
+   "repo": "pallets_click_task",
+   "task_id": 2800,
+   "groups": [
+    [
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7
+    ]
+   ]
+  },
+  {
+   "repo": "react_hook_form_task",
+   "task_id": 85,
+   "groups": [
+    [
+     1,
+     2,
+     3,
+     4,
+     5
+    ]
+   ]
+  },
+  {
+   "repo": "react_hook_form_task",
+   "task_id": 153,
+   "groups": [
+    [
+     1,
+     2,
+     3,
+     4,
+     5,
+     6
+    ]
+   ]
+  },
+  {
+   "repo": "go_chi_task",
+   "task_id": 26,
+   "groups": [
+    [
+     1,
+     2,
+     3,
+     4
+    ]
+   ]
+  }
+ ]
+}
