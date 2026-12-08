@@ -6,9 +6,14 @@ is path::<module>. A line belongs to the innermost region that contains it: a me
 a class body to the class.
 
 Python files are parsed with ast (decorators included); when a file doesn't parse (an edit in progress), by indentation.
-Go and Rust by their definition headers and brace matching. Any other file is one region, <module>.
+Go and Rust by their definition headers and brace matching; TypeScript and JavaScript the same way, for top-level
+declarations (function, class, const/let/var, interface, type, enum) and the methods directly in a class body. Any other
+file is one region, <module>.
+
+changed(path, before, after) gives the regions an edit changes (the enforced function locks, --lock-grain function-only).
 """
 import ast
+import difflib
 import re
 
 MODULE = "<module>"
@@ -25,6 +30,8 @@ def regions(path, text):
         return _braces(text, _GO)
     if path.endswith(".rs"):
         return _braces(text, _RUST)
+    if path.endswith(_TS_EXT):
+        return _ts(text)
     return []
 
 
@@ -52,6 +59,33 @@ def lines_of(text, old):
     return first, first + old.count("\n") - (1 if old.endswith("\n") else 0)
 
 
+def changed(path, before, after):
+    """The regions an edit changes: those of the non-blank lines it removes or rewrites (where they were in the file
+    before) and of the non-blank lines it adds (where they are in the file after). Lines it leaves as they were, like the
+    text around an insertion, don't count, so adding a function between two others changes only the new one. before is
+    None for a new file, after None for a deleted one. An edit of blank lines only changes the region it is in."""
+    a = before.split("\n") if before is not None else []
+    b = after.split("\n") if after is not None else []
+    lo = 0   # the common first and last lines, left out of the diff
+    while lo < min(len(a), len(b)) and a[lo] == b[lo]:
+        lo += 1
+    hi = 0
+    while hi < min(len(a), len(b)) - lo and a[len(a) - 1 - hi] == b[len(b) - 1 - hi]:
+        hi += 1
+    ra = regions(path, before) if before else []
+    rb = regions(path, after) if after else []
+    out = set()
+    sm = difflib.SequenceMatcher(None, a[lo:len(a) - hi], b[lo:len(b) - hi], autojunk=False)
+    for op, i1, i2, j1, j2 in sm.get_opcodes():
+        if op == "equal":
+            continue
+        out |= {region_of(ra, lo + i + 1) for i in range(i1, i2) if a[lo + i].strip()}
+        out |= {region_of(rb, lo + j + 1) for j in range(j1, j2) if b[lo + j].strip()}
+    if not out and (a != b):  # blank lines only
+        out.add(region_of(ra, lo + 1) if a else region_of(rb, lo + 1))
+    return out
+
+
 def names(path, text):
     """Every region's name, in file order, with <module>."""
     return [MODULE] + [n for n, _, _ in sorted(regions(path, text), key=lambda r: r[1])]
@@ -64,15 +98,27 @@ def _span(node):
 
 
 def _python(text):
+    lines = text.split("\n")
+
+    def span(node):  # ast leaves out comments after a body's last statement: indented under the def, they are its
+        first, last = _span(node)
+        ind = len(lines[node.lineno - 1]) - len(lines[node.lineno - 1].lstrip())
+        j = last
+        while j < len(lines) and (not lines[j].strip() or (lines[j].lstrip().startswith("#")
+                                                            and len(lines[j]) - len(lines[j].lstrip()) > ind)):
+            if lines[j].strip():
+                last = j + 1
+            j += 1
+        return first, last
     out = []
     for node in ast.parse(text).body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            out.append((node.name, *_span(node)))
+            out.append((node.name, *span(node)))
         elif isinstance(node, ast.ClassDef):
-            out.append((node.name, *_span(node)))
+            out.append((node.name, *span(node)))
             for item in node.body:
                 if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    out.append((f"{node.name}.{item.name}", *_span(item)))
+                    out.append((f"{node.name}.{item.name}", *span(item)))
     return out
 
 
@@ -179,4 +225,82 @@ def _braces(text, patterns):
                 i = end
             break
         i += 1
+    return out
+
+
+# ---- TypeScript / JavaScript --------------------------------------------------------------------------------------
+_TS_EXT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
+_TS_TOP = re.compile(r"^(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:async\s+)?(?:abstract\s+)?"
+                     r"(?:function\s*\*?\s*(?P<f>[A-Za-z_$][\w$]*)|class\s+(?P<c>[A-Za-z_$][\w$]*)"
+                     r"|(?:const|let|var)\s+(?:enum\s+)?(?P<v>[A-Za-z_$][\w$]*)|interface\s+(?P<i>[A-Za-z_$][\w$]*)"
+                     r"|type\s+(?P<t>[A-Za-z_$][\w$]*)|enum\s+(?P<e>[A-Za-z_$][\w$]*)"
+                     r"|(?:namespace|module)\s+(?P<n>[A-Za-z_$][\w$]*))")
+_TS_METHOD = re.compile(r"^(\s+)(?:(?:public|private|protected|static|readonly|async|override|abstract|declare|get|set)\s+)*"
+                        r"\*?\s*(?:#)?([A-Za-z_$][\w$]*)\s*[?!]?\s*(?:<[^>]*>)?\s*\(")
+_TS_NOT_METHOD = {"if", "for", "while", "switch", "catch", "return", "typeof", "new", "await", "super", "with", "do",
+                  "else", "throw", "yield", "delete", "void", "case"}
+
+
+def _ts_strip(line):
+    """The line without string literals and // comments, for counting braces."""
+    line = re.sub(r'"(?:\\.|[^"\\])*"', '""', line)
+    line = re.sub(r"'(?:\\.|[^'\\])*'", "''", line)
+    line = re.sub(r"`(?:\\.|[^`\\])*`", "``", line)
+    return line.split("//", 1)[0]
+
+
+def _ts_block_end(lines, i):
+    """Last line (0-based) of the declaration that starts at line i: its braces (and brackets and parentheses) balance;
+    a ';' at depth 0, or a line at depth 0 that the next line doesn't continue, ends one without a body."""
+    depth, opened = 0, False
+    for j in range(i, len(lines)):
+        s = _ts_strip(lines[j])
+        for k, ch in enumerate(s):
+            if ch in "{([":
+                depth, opened = depth + 1, True
+            elif ch in "})]":
+                depth -= 1
+            elif ch == ";" and depth == 0:
+                return j
+        if depth <= 0 and opened:
+            nxt = lines[j + 1].lstrip() if j + 1 < len(lines) else ""
+            if not nxt.startswith((".", "?", ":", "|", "&", "=>", "as ", "satisfies ")) \
+                    and not s.rstrip().endswith(("=", "=>", ",", "|", "&", "(")):
+                return j
+        if depth <= 0 and not opened and not s.rstrip().endswith(("=", "=>", ",", "|", "&", "(", "<")) and s.strip():
+            nxt = lines[j + 1].lstrip() if j + 1 < len(lines) else ""
+            if not nxt.startswith((".", "?", ":", "|", "&", "=>", "{", "(", "<")):
+                return j
+    return len(lines) - 1
+
+
+def _ts(text):
+    lines = text.split("\n")
+    out, i = [], 0
+    while i < len(lines):
+        m = _TS_TOP.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        kind = next(k for k in "fcvitn e".replace(" ", "") if m.group(k))
+        name = m.group(kind)
+        end = _ts_block_end(lines, i)
+        start = i
+        while start > 0 and lines[start - 1].strip().startswith(("@", "/**", "*", "*/", "//")) \
+                and not lines[start - 1].startswith(("}", ")")):
+            start -= 1
+        out.append((name, start + 1, end + 1))
+        if kind == "c":   # methods directly in the class body
+            body = next((len(lines[j]) - len(lines[j].lstrip()) for j in range(i + 1, end + 1) if lines[j].strip()
+                         and not lines[j].strip().startswith("}")), None)
+            j = i + 1
+            while j <= end:
+                mm = _TS_METHOD.match(lines[j])
+                if mm and len(mm.group(1)) == body and mm.group(2) not in _TS_NOT_METHOD:
+                    e = min(_ts_block_end(lines, j), end)
+                    out.append((f"{name}.{mm.group(2)}", j + 1, e + 1))
+                    j = e + 1
+                    continue
+                j += 1
+        i = end + 1
     return out

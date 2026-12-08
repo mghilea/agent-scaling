@@ -141,13 +141,35 @@ _SCRATCH = ("__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox"
             "/build/", "/dist/", ".git/")
 
 
+_CHECKED = set()
+
+
+def _intact(root):
+    """Whether an unpacked image still has its whole repository. /scratch's purge deletes old files, and an image's files
+    keep their (old) dates, so an image unpacked weeks ago can lose files while its directories stay; git then fails or
+    lists tracked files that are gone. (On 2026-12-07 every image that had lost files had lost its .complete marker too,
+    so ensure_image rebuilt it; this guards the case where the marker survives.)"""
+    try:
+        r = subprocess.run(["git", "-c", "safe.directory=*", "-C", str(Path(root) / REPO.lstrip("/")), "ls-files",
+                            "--deleted"], capture_output=True, text=True, timeout=600)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0 and not r.stdout.strip()
+
+
 def _ensure_image(image, tries=6):
     """Unpack the task's image on this node, retrying with growing pauses: many jobs pulling at once can hit Docker
     Hub's limit for anonymous pulls (on 2026-11-18, 51 task runs failed this way). The last failure keeps the build's
-    own error output."""
+    own error output. An image that has lost files (_intact) is unpacked again, once per process."""
     for i in range(tries):
         try:
-            return ensure_image(image)
+            root = ensure_image(image)
+            if image not in _CHECKED:
+                _CHECKED.add(image)
+                if not _intact(root):
+                    (Path(root) / ".complete").unlink(missing_ok=True)
+                    root = ensure_image(image)
+            return root
         except subprocess.CalledProcessError as e:
             if i == tries - 1:
                 raise RuntimeError(f"building {image} failed {tries} times; last error: "
@@ -297,6 +319,7 @@ def score_features(task, patch, timeout=COMMAND_TIMEOUT):
     features). The task counts as solved only if every feature's tests pass."""
     task_dir = DATASET / task["repo"] / f"task{task['task_id']}"
     patch = _filter_test_files(patch or "")
+    _ensure_image(get_image_name(task["repo"], task["task_id"]))
     sb = get_backend("apptainer").create_sandbox(get_image_name(task["repo"], task["task_id"]), timeout)
     results = {}
     try:

@@ -106,6 +106,18 @@ HINT_FN = ("Wait for it with wal_wait (it returns as soon as it is free: when th
 HINT = ("Wait for it with wal_wait (it returns as soon as the file is free: when the teammate posts an intent without "
         "it or stops), or work on other files first.")
 WAIT_MAX = 600      # seconds one wal_wait call may block
+# --lock-grain function-only (user, 2026-12-07): function locks enforced, no whole-file claims
+WAL_TEXT_FNX = """The team keeps a write-ahead log (WAL): an append-only record, shared by all of you, of what each agent intends to change and of every edit made with the edit tools. wal_read shows the entries you haven't seen (all=true shows every entry). wal_intend posts your intent: your plan, and what you will edit, as claims on single functions (paths relative to /workspace/repo): "src/client.py::parse" is the function parse, "src/client.py::Client.send" the method send of the class Client, "src/client.py::Client" the class's own lines outside its methods, and "src/client.py::<module>" the code outside any function or class (imports, constants, top-level statements). Claims are on functions only: a claim on a whole file is refused. Name a function you are about to add as you will name it, and a new file's functions the same way (with path::<module> for its code outside them). E.g. {{"plan": "add a retry option to the HTTP client", "files": ["src/client.py::Client.send", "src/client.py::<module>", "src/config.py::load"]}}. wal_regions(path) lists a file's functions and classes with their lines, and the teammates' claims on them. Your intent claims those targets (shown in the WAL as repo.edit <target>); a new intent replaces your previous one. A claim is released when you post an intent without it, when you stop, or after {ttl} seconds without an edit under it. Every edit any of you makes is added to the WAL automatically, with its result; reading files and running commands don't need the WAL.
+Before editing: 1. read the WAL; 2. post your intent; 3. make the edits.
+{rules}"""
+CLAIM_FNX = ("An edit is refused unless your current intent claims every function it changes; the refusal names them. "
+             "An edit changes the functions whose lines it removes, rewrites or adds (blank lines don't count): lines of "
+             "`old` that you keep unchanged in `new`, e.g. the end of the function before a new one you insert, don't "
+             "count. write_file changes the functions whose lines differ from the file's current content (all of a new "
+             "file's), delete_file all of the file's.")
+CONFLICT_FNX = ("An intent or an edit is also refused if a teammate holds an open claim on the same function. "
+                "wal_wait(files) waits until none of those targets is claimed by a teammate (up to 10 minutes), so you "
+                "can claim them then.")
 
 
 def wal_text(level, claim_ttl=CLAIM_TTL, grain="file"):
@@ -114,9 +126,12 @@ def wal_text(level, claim_ttl=CLAIM_TTL, grain="file"):
     rules = RULES[level]
     if grain == "function":
         rules = rules.replace(CLAIM, CLAIM_FN).replace(CONFLICT, CONFLICT_FN)
+    if grain == "function-only":
+        rules = rules.replace(CLAIM, CLAIM_FNX).replace(CONFLICT, CONFLICT_FNX)
     if level != "L1":
         rules += " A refused edit returns a message that says why; nothing is changed."
-    return (WAL_TEXT_FN if grain == "function" else WAL_TEXT).format(ttl=claim_ttl, rules=rules)
+    text = {"function": WAL_TEXT_FN, "function-only": WAL_TEXT_FNX}.get(grain, WAL_TEXT)
+    return text.format(ttl=claim_ttl, rules=rules)
 
 
 class FileAdapter:
@@ -171,7 +186,11 @@ class Team:
     def __init__(self, task, make_agent, run_dir, level=None, claim_ttl=CLAIM_TTL, max_turns=100, sequential=False,
                  reverse=False, latency=None, grain="file"):
         self.t0 = wal2.now()
-        self.grain = grain   # "file", or "function": claims on single functions (regions.py)
+        self.grain = grain   # "file"; "function": claims on single functions (regions.py) or whole files;
+        # "function-only": claims on single functions only, an edit's functions from the lines it changes
+        if grain not in ("file", "function", "function-only"):
+            raise ValueError(f"lock grain {grain!r}: file, function or function-only")
+        self.fn, self.strict = grain in ("function", "function-only"), grain == "function-only"
         self.task, self.features = task, list(task["features"])
         self.ids = [f"agent_{i}" for i in range(1, len(self.features) + 1)]
         # sequential (L7): the agents take turns in this order, each starting once the one before has stopped
@@ -202,9 +221,9 @@ class Team:
         self.wal_copy = run_dir / "wal" / f"{task['id']}.jsonl"
         if self.wal_path.exists():
             self.wal_path.unlink()
-        if self.grain == "function" and (not level or level == "L1"):
+        if self.fn and (not level or level == "L1"):
             raise ValueError("function-level claims need a WAL level that checks claims (L2-L6)")
-        adapter = RegionAdapter(self) if self.grain == "function" else FileAdapter()
+        adapter = RegionAdapter(self) if self.fn else FileAdapter()
         self.log = (wal2.Log(level, adapter, self.wal_path, self.lock, self.event, t0=self.t0, claim_ttl=claim_ttl)
                     if level else None)
         # L6s: what each agent follows, target (path, or path::name with function-level claims) -> how it came to
@@ -286,7 +305,7 @@ class Team:
         """The log's hook: what the agent follows, as targets [(app, api, path, ids)]."""
         out = []
         for t in list(self.subs[me]):
-            ids = (t,) if self.grain != "function" or "::" in t else tuple(self.file_ids(t))
+            ids = (t,) if not self.fn or "::" in t else tuple(self.file_ids(t))
             out.append(("repo", "edit", "file", ids))
         return out
 
@@ -308,7 +327,7 @@ class Team:
             target, rel = self.ws._resolve(w)
             if target is None or not target.is_file():
                 continue
-            if self.grain == "function":
+            if self.fn:
                 text = self._read(target)
                 m, h = self._RANGE.search(command), self._HEAD.search(command)
                 span = (int(m.group(1)), int(m.group(2))) if m else (1, int(h.group(1))) if h else None
@@ -346,7 +365,7 @@ class Team:
     def _refresh_whole(self, targets):
         """Function-level claims: a whole-file claim holds every region of its file, including regions named after it
         was made (a function a teammate is about to add): add them to its ids, so the log's conflict check sees them."""
-        if self.grain != "function" or not self.log:
+        if not self.fn or not self.log:
             return
         with self.lock:
             for t in targets:
@@ -367,7 +386,8 @@ class Team:
         target, _ = self.ws._resolve(rel)
         text = self._read(target)
         if text is None:
-            return f"{rel} doesn't exist yet: claim the whole file {rel} to create it."
+            return (f"{rel} doesn't exist yet: claim the functions it will define ({rel}::name) and {rel}::{regions.MODULE} "
+                    "to create it." if self.strict else f"{rel} doesn't exist yet: claim the whole file {rel} to create it.")
         held = {}
         for agent, claims in self.log.claims.items():
             if agent != me:
@@ -378,13 +398,18 @@ class Team:
         rows += [(f"{rel}::{n}", f"lines {a}-{b}") for n, a, b in sorted(regions.regions(rel, text), key=lambda r: r[1])]
         return "\n".join(f"{name}  ({where})" + (f"  [{held[name]}]" if name in held else "") for name, where in rows)
 
-    def _claim_target(self, item):
-        """A claim target from what the agent wrote: path or path::name. (None, error) if the path is bad."""
+    def _claim_target(self, item, claim=False):
+        """A claim target from what the agent wrote: path or path::name. (None, error) if the path is bad, or, for a
+        claim with function-only locks, a whole file."""
         item = str(item).strip()
-        path, _, name = item.partition("::") if self.grain == "function" else (item, "", "")
+        path, _, name = item.partition("::") if self.fn else (item, "", "")
         target, rel = self.ws._resolve(path)
         if target is None:
             return None, rel
+        if claim and self.strict and not name.strip():
+            return None, (f"[error] {rel}: claims are on single functions, not whole files: name each function you "
+                          f"will change as {rel}::name ({rel}::{regions.MODULE} for the code outside functions and "
+                          f"classes). wal_regions(\"{rel}\") lists the file's functions. Nothing was posted.")
         return (f"{rel}::{name.strip()}" if name.strip() else rel), None
 
     def _edit_regions(self, me, tool, rel, target, args):
@@ -403,6 +428,29 @@ class Team:
         ids = self.file_ids(rel)  # write_file, delete_file, a new file: the whole file
         return ids, [] if whole else [rel]
 
+    def _edit_regions_strict(self, me, tool, rel, target, args):
+        """function-only: (the regions an edit changes, from the lines it changes (regions.changed); those of them the
+        agent's intent doesn't claim). An edit that will fail anyway (its `old` text isn't there exactly once, or the
+        file doesn't exist) counts as changing what the agent claims in the file, so it fails as an edit, not a refusal."""
+        mine = {c.target for c in self.log.claims.get(me, [])}
+        own = {t for t in mine if t.startswith(rel + "::")}
+        before = self._read(target)
+        if tool == "replace_in_file":
+            old, new = str(args.get("old", "")), str(args.get("new", ""))
+            if before is None or regions.lines_of(before, old) is None:
+                ids = own or {f"{rel}::{n}" for n in regions.names(rel, before or "")}
+                return ids, sorted(ids - mine)
+            after = before.replace(old, new, 1)
+        elif tool == "write_file":
+            after = str(args.get("content", ""))
+        else:  # delete_file
+            if before is None:
+                ids = own or {f"{rel}::{regions.MODULE}"}
+                return ids, sorted(ids - mine)
+            after = None
+        ids = {f"{rel}::{n}" for n in regions.changed(rel, before, after)} or {f"{rel}::{regions.MODULE}"}
+        return ids, sorted(ids - mine)
+
     def gate(self, me, tool, path, apply, **args):
         """An edit: through the log's gate when there is one. Returns what the agent is told."""
         if self.expired:
@@ -411,15 +459,17 @@ class Team:
         if target is None:
             return rel
         ids, changed = (rel,), None
-        if self.grain == "function" and self.log:
+        if self.fn and self.log:
             with self.lock:
-                ids, uncovered = self._edit_regions(me, tool, rel, target, args)
+                ids, uncovered = (self._edit_regions_strict if self.strict else self._edit_regions)(me, tool, rel, target,
+                                                                                                    args)
                 changed = sorted(ids)
                 if uncovered and "intent" in self.log.rules:
                     what = ", ".join(uncovered)
                     self.event(me, "wal_refused", rule="intent", at="write", call=f"{tool} {rel}", reason=what)
                     return (f"[WAL] Refused: {tool} {rel} changes {what}, which your current intent doesn't claim. "
-                            f"Post an intent claiming {'them' if len(uncovered) > 1 else 'it'} (or the whole file {rel}); "
+                            f"Post an intent claiming {'them' if len(uncovered) > 1 else 'it'}"
+                            f"{'' if self.strict else f' (or the whole file {rel})'}; "
                             f"wal_regions(\"{rel}\") lists the file's functions. Nothing was changed.")
                 self._refresh_whole(changed)
             ids = tuple(changed)
@@ -452,7 +502,7 @@ class Team:
                 return "[error] files must be a list of paths relative to /workspace/repo"
             claims, seen = [], set()
             for f in files:
-                t, error = self._claim_target(f)
+                t, error = self._claim_target(f, claim=True)
                 if error:
                     return error
                 if t not in seen:
@@ -498,12 +548,14 @@ class Team:
                 "claims them). It replaces your previous intent.",
                 {"plan": {"type": "string", "description": "What you will do and why"},
                  "files": {"type": "array", "items": {"type": "string"},
-                           "description": "Every file you will edit or create, relative to /workspace/repo"}},
+                           "description": ("Every function you will change or add, as path::name (path::<module> for "
+                                           "code outside functions), paths relative to /workspace/repo") if self.strict
+                           else "Every file you will edit or create, relative to /workspace/repo"}},
                 ["plan", "files"])),
         }
         if "subscribed_catchup" in self.log.rules:
             tools.update(self._follow_tools(me))
-        if self.grain == "function":
+        if self.fn:
             tools["wal_regions"] = (lambda path: self.regions_text(me, path), _schema(
                 "wal_regions", "List a file's functions, methods and classes as claim targets (path::name), with their "
                 "lines and any teammate's claim on them.",
