@@ -805,7 +805,7 @@ def main():
                 actions = sandbox.actions
             elif cb:
                 session = cb.EditSession(t) if args.edit_tools else cb.Session(t)
-                agent = make_agent(tools=session.tools, system_prompt=cb.EDIT_PROMPT if args.edit_tools else cb.SYSTEM_PROMPT)
+                agent = make_agent(tools=session.tools, system_prompt=session.system_prompt if args.edit_tools else cb.SYSTEM_PROMPT)
                 work_start = time.time()
                 r = agent.run(session.task_prompt())
                 r["work_seconds"] = round(time.time() - work_start, 1)  # the agent's time alone (as a team's team_seconds)

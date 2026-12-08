@@ -120,6 +120,29 @@ CONFLICT_FNX = ("An intent or an edit is also refused if a teammate holds an ope
                 "can claim them then.")
 
 
+def multi_text(text, task):
+    """A text for one repository, made to fit a two-codebase task (cooperbench_bench.MultiWorkspace): repositories in
+    the plural, and paths starting with a repository's name."""
+    if "parts" not in task:
+        return text
+    first = task["parts"][0]["name"]
+    for a, b in (("working in this repository", "working in these repositories"),
+                 ("in the repository that all of you", "in the repositories that all of you"),
+                 ("on the final repository", "on the final repositories"),
+                 ("you start from the repository as", "you start from the repositories as"),
+                 ("(paths relative to /workspace/repo, new files included)",
+                  "(paths starting with the repository's name, new files included)"),
+                 ("(paths relative to /workspace/repo)", "(paths starting with the repository's name)"),
+                 ("relative to /workspace/repo", "starting with the repository's name"),
+                 ('"src/', f'"{first}/src/')):
+        text = text.replace(a, b)
+    return text
+
+
+def _multi_schema(schema, task):
+    return json.loads(multi_text(json.dumps(schema), task)) if "parts" in task else schema
+
+
 def wal_text(level, claim_ttl=CLAIM_TTL, grain="file"):
     if level not in RULES:
         raise ValueError(f"CooperBench teams have WAL levels {', '.join(RULES)}, not {level}")
@@ -205,7 +228,8 @@ class Team:
         self.feature_of = dict(zip(self.ids, self.features))
         self.events, self._ev_lock = [], threading.Lock()
         self.expired = False
-        self.ws = cb.Workspace(task)
+        self.ws = cb.workspace(task)       # a MultiWorkspace for a two-codebase task (the separable pairs)
+        self.multi = "parts" in task
         self.lock = self.ws.lock            # edits, and the log's checks, run under the workspace's lock
         try:
             self._setup(make_agent, run_dir, level, claim_ttl, max_turns)
@@ -233,18 +257,16 @@ class Team:
         channels = NO_CHANNELS if not level else NO_CHANNELS_WAL + "\n\n" + wal_text(level, claim_ttl, self.grain)
         self.agents = {}
         for me in self.ids:
-            tools = {"execute_bash": (lambda command, me=me: self.bash(me, command), _schema(
-                "execute_bash", "Run a bash command in /workspace/repo (read-only: changes to the repository are "
-                "discarded) and return its output and exit code.",
-                {"command": {"type": "string", "description": "The bash command to run"}}, ["command"])),
-                **cb.edit_tools(self.ws, me, gate=self.gate)}
+            tools = {"execute_bash": (lambda command, repo=None, me=me: self.bash(me, command, repo),
+                                      cb.bash_schema(task)),
+                     **cb.edit_tools(self.ws, me, gate=self.gate, task=task)}
             if self.log:
-                tools.update(self._wal_tools(me))
+                tools.update({k: (fn, _multi_schema(sc, task)) for k, (fn, sc) in self._wal_tools(me).items()})
             team_text = (TEAM_TEXT_SEQ.format(me=me, n=len(self.ids), order=", then ".join(self.order), channels=channels)
                          if self.sequential else
                          TEAM_TEXT.format(me=me, n=len(self.ids), others=", ".join(a for a in self.ids if a != me),
                                           channels=channels))
-            prompt = cb.EDIT_PROMPT + "\n\n" + team_text
+            prompt = cb.edit_prompt(task) + "\n\n" + multi_text(team_text, task)
             # server: with one model server per agent (agent.py --base-urls), agent_i uses the i-th
             if self.clock:  # every tool call is an action, taken in virtual-time order
                 tools = {k: (self._in_turn(me, fn), schema) for k, (fn, schema) in tools.items()}
@@ -269,14 +291,15 @@ class Team:
                                 "kind": kind, **data})
 
     # ---- the tools ------------------------------------------------------------------------------------------------
-    def bash(self, me, command):
+    def bash(self, me, command, repo=None):
         if self.expired:
             return TIME_UP
-        out = self.ws.bash(command, agent=me)
-        self.event(me, "bash", command=str(command)[:300], discarded="[note] bash can't change" in out)
+        out = self.ws.bash(command, agent=me, **({"repo": repo} if self.multi else {}))
+        self.event(me, "bash", command=str(command)[:300], discarded="[note] bash can't change" in out,
+                   **({"repo": repo} if self.multi else {}))
         if self.log and "subscribed_catchup" in self.log.rules:
             with self.lock:
-                self._follow(me, self._reads(command), "read")
+                self._follow(me, self._reads(command, repo), "read")
         return out
 
     # ---- function-level claims -------------------------------------------------------------------------------------
@@ -312,7 +335,7 @@ class Team:
     _RANGE = re.compile(r"\bsed\s+-n\s+['\"]?(\d+)\s*,\s*(\d+)\s*p")
     _HEAD = re.compile(r"\bhead\s+(?:-n\s*)?-?(\d+)\b")
 
-    def _reads(self, command):
+    def _reads(self, command, repo=None):
         """Files a bash command reads (heuristic: arguments that are files of the repository), as follow targets: the
         whole file, or with function-level claims the functions a sed -n 'a,bp' or head -n N range covers."""
         try:
@@ -324,7 +347,7 @@ class Team:
             w = w.strip(";|&()<>'\"")
             if not w or w.startswith("-"):
                 continue
-            target, rel = self.ws._resolve(w)
+            target, rel = self.ws._resolve(f"{repo}/{w}" if self.multi and repo else w)
             if target is None or not target.is_file():
                 continue
             if self.fn:
@@ -594,9 +617,7 @@ class Team:
 
     # ---- the team -------------------------------------------------------------------------------------------------
     def prompt(self, me):
-        f = self.feature_of[me]
-        task_dir = cb.DATASET / self.task["repo"] / f"task{self.task['task_id']}"
-        return f"## Feature {f}\n\n{(task_dir / f'feature{f}' / 'feature.md').read_text()}"
+        return cb.feature_text(self.task, self.ids.index(me))
 
     def _agent(self, me, results):
         agent = self.agents[me]
@@ -700,10 +721,14 @@ class Team:
                 "bash_writes_discarded": sum(e["kind"] == "bash" and e["discarded"] for e in self.events)}
 
     def result(self, results):
-        patch = self.ws.patch()
+        patch = ""
         try:
-            verdict = cb.score_features(self.task, patch)
+            patch, verdict = cb.score_task(self.task, self.ws)
         except Exception as ex:
+            try:
+                patch = patch or self.ws.patch()
+            except Exception:
+                pass
             verdict = {"correct": False, "features_passed": 0, "features": len(self.features),
                        "patch_lines": len(patch.splitlines()), "eval_error": f"{type(ex).__name__}: {ex}",
                        "_test_output": {}}

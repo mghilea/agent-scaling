@@ -16,6 +16,7 @@ Runs with CooperBench's venv ($COOPERBENCH_PYTHON, from COOPERBENCH=1 source set
 import getpass
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -54,17 +55,45 @@ you changed, without calling a tool."""
 OUR_SUBSETS = Path(__file__).resolve().parent / "cooperbench" / "subsets"  # ours, e.g. core3 (feature ids only)
 
 
+def repo_name(repo):
+    """A codebase's short name, for paths in two-codebase tasks: go_chi_task -> go_chi."""
+    return repo.removesuffix("_task")
+
+
 def load_tasks(subset="core", limit=None, offset=0):
     """One task per feature set of the subset (pairs, or groups in the team3 subsets), in the subset's order. The
-    subset is CooperBench's (dataset/subsets) or ours (cooperbench/subsets)."""
+    subset is CooperBench's (dataset/subsets) or ours (cooperbench/subsets).
+
+    Ours can also hold two-codebase tasks ("multi": the separable pairs, user 2026-12-07): each feature from a different
+    codebase, worked on side by side (MultiWorkspace). Such a task has parts, one per codebase ({repo, task_id, features,
+    name}), and features labelled name:f."""
     path = OUR_SUBSETS / f"{subset}.json"
     spec = json.load(open(path if path.exists() else DATASET / "subsets" / f"{subset}.json"))
     tasks = [{"id": f"{t['repo']}-{t['task_id']}-" + "-".join(f"f{f}" for f in fs), "repo": t["repo"],
               "task_id": t["task_id"], "features": list(fs),
               "question": f"(CooperBench {t['repo']} task {t['task_id']}, features {', '.join(map(str, fs))})"}
-             for t in spec["tasks"] for fs in (t.get("pairs") or t.get("groups") or [])]
+             for t in spec.get("tasks", []) for fs in (t.get("pairs") or t.get("groups") or [])]
+    for m in spec.get("multi", []):
+        parts = [{"repo": p["repo"], "task_id": p["task_id"], "features": [p["feature"]], "name": repo_name(p["repo"])}
+                 for p in m["parts"]]
+        tasks.append({"id": "+".join(f"{p['repo']}-{p['task_id']}-f{p['features'][0]}" for p in parts), "parts": parts,
+                      "features": [f"{p['name']}:{p['features'][0]}" for p in parts],
+                      "question": "(CooperBench, " + "; ".join(f"{p['repo']} task {p['task_id']} feature {p['features'][0]}"
+                                                               for p in parts) + ")"})
     tasks = tasks[offset:]
     return tasks[:limit] if limit else tasks
+
+
+def feature_text(task, i):
+    """The task's i-th feature, as the agent working on it sees it (in a two-codebase task, with its codebase)."""
+    if "parts" in task:
+        p = task["parts"][i]
+        f = p["features"][0]
+        md = DATASET / p["repo"] / f"task{p['task_id']}" / f"feature{f}" / "feature.md"
+        return f"## Feature {f} of {p['name']} (in the repository {p['name']})\n\n{md.read_text()}"
+    f = task["features"][i]
+    md = DATASET / task["repo"] / f"task{task['task_id']}" / f"feature{f}" / "feature.md"
+    return f"## Feature {f}\n\n{md.read_text()}"
 
 
 def _schema(name, description, params):
@@ -76,6 +105,8 @@ class Session:
     """One feature pair: the task's container, the agent's tool, its patch and its score."""
 
     def __init__(self, task):
+        if "parts" in task:
+            raise ValueError("two-codebase tasks run with the edit tools (--edit-tools) or as teams")
         self.task = task
         self.container = Container(get_image_name(task["repo"], task["task_id"]))
         self.reminded = False
@@ -92,9 +123,7 @@ class Session:
 
     def task_prompt(self):
         """Both features, combined as CooperBench's solo runner combines them."""
-        task_dir = DATASET / self.task["repo"] / f"task{self.task['task_id']}"
-        parts = [f"## Feature {f}\n\n{(task_dir / f'feature{f}' / 'feature.md').read_text()}" for f in self.task["features"]]
-        return "\n\n---\n\n".join(parts)
+        return "\n\n---\n\n".join(feature_text(self.task, i) for i in range(len(self.task["features"])))
 
     def patch(self):
         """Everything the agent changed in the working tree, new files included, as a diff against the base commit."""
@@ -135,6 +164,46 @@ Implement the feature(s) described in the task: read the relevant code first, ma
 then check them (build, run the relevant existing tests or a small script). Your changes to the repository are your
 submission: you don't need to commit. Don't edit or add test files; hidden tests will check each feature. When you are
 done, reply with a short summary of what you changed, without calling a tool."""
+
+# Two-codebase tasks (the separable pairs): the same tools, with a repository to name
+EDIT_PROMPT_MULTI = """You are a software engineer working on {n} git repositories, each in its own Linux container: {names}.
+Tools:
+- execute_bash(command, repo) runs a bash command in the repository `repo` (one of {names}: in its container, at
+  /workspace/repo) and returns its output and exit code. Use it to read code, build and run tests. It can't change the
+  repository: anything a command writes there is discarded when it ends (files it writes elsewhere, like caches in your
+  home directory, are kept). Each command runs in a new shell and times out after 10 minutes; don't start servers or
+  anything interactive.
+- write_file(path, content) creates a file or replaces its whole content.
+- replace_in_file(path, old, new) replaces one exact occurrence of `old` in a file with `new` (copy `old` exactly from
+  the file, with enough lines around it to be unique).
+- delete_file(path) deletes a file.
+Paths for the edit tools start with the repository's name, then the path inside the repository: e.g. "{first}/README.md"
+is README.md at the top of {first}.
+
+Implement the feature(s) described in the task: each names its repository. Read the relevant code first, make the
+changes with the edit tools, then check them (build, run the relevant existing tests or a small script). Your changes to
+the repositories are your submission: you don't need to commit. Don't edit or add test files; hidden tests will check
+each feature. When you are done, reply with a short summary of what you changed, without calling a tool."""
+
+
+def edit_prompt(task):
+    if "parts" not in task:
+        return EDIT_PROMPT
+    names = [p["name"] for p in task["parts"]]
+    return EDIT_PROMPT_MULTI.format(n=len(names), names=", ".join(names), first=names[0])
+
+
+def bash_schema(task):
+    """execute_bash's schema: with a repo argument in two-codebase tasks."""
+    params = {"command": {"type": "string", "description": "The bash command to run"}}
+    where = "/workspace/repo"
+    if "parts" in task:
+        names = [p["name"] for p in task["parts"]]
+        params["repo"] = {"type": "string", "enum": names, "description": "The repository to run it in"}
+        where = "the repository (one of " + ", ".join(names) + ")"
+    return _schema("execute_bash", f"Run a bash command in {where} (read-only: changes to the repository are discarded) "
+                   "and return its output and exit code.", params)
+
 
 # Directories bash may write in the repository without it counting as a change it tried to make (build outputs, caches)
 _SCRATCH = ("__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".egg-info", "node_modules", "/target/",
@@ -303,6 +372,98 @@ class Workspace:
         self.container.remove()
 
 
+class MultiWorkspace:
+    """Two-codebase tasks: each part's repository in a container of its own (a Workspace each), side by side. Paths
+    start with the repository's name ("go_chi/mux.go"); bash commands name their repository. Workspace's interface
+    otherwise, with one lock for every edit."""
+
+    def __init__(self, task):
+        self.task, self.parts = task, {}
+        self.lock = threading.RLock()
+        try:
+            for p in task["parts"]:
+                w = Workspace(p)
+                w.lock = self.lock
+                self.parts[p["name"]] = w
+        except BaseException:
+            self.remove()
+            raise
+
+    def bash(self, command, agent="agent", timeout=COMMAND_TIMEOUT, repo=None):
+        if repo not in self.parts:
+            return f"[error] repo must be one of {', '.join(self.parts)}"
+        return self.parts[repo].bash(command, agent, timeout)
+
+    def _split(self, path):
+        p = os.path.normpath(str(path).strip().lstrip("/").removeprefix("workspace/"))
+        name, _, rest = p.partition("/")
+        if name not in self.parts:
+            return None, None, (f"[error] {path!r}: a path starts with the repository's name ({' or '.join(self.parts)}), "
+                                f"e.g. {next(iter(self.parts))}/README.md")
+        return name, rest, None
+
+    def _resolve(self, path):
+        name, rest, error = self._split(path)
+        if error:
+            return None, error
+        target, rel = self.parts[name]._resolve(rest)
+        return (None, rel) if target is None else (target, f"{name}/{rel}")
+
+    def _edit(self, method, path, *args):
+        name, rest, error = self._split(path)
+        if error:
+            return error
+        out = getattr(self.parts[name], method)(rest, *args)
+        return out if out.startswith("[error]") else f"{name}/{out}"
+
+    def write_file(self, path, content):
+        return self._edit("write_file", path, content)
+
+    def replace_in_file(self, path, old, new):
+        return self._edit("replace_in_file", path, old, new)
+
+    def delete_file(self, path):
+        return self._edit("delete_file", path)
+
+    def part_patches(self):
+        return {name: w.patch() for name, w in self.parts.items()}
+
+    def patch(self):
+        """Every repository's changes as one diff, its paths starting with the repository's name (as the edits' are)."""
+        out = []
+        for name, patch in self.part_patches().items():
+            out.append(re.sub(r"^(diff --git a/)(\S+) b/", rf"\g<1>{name}/\2 b/{name}/", re.sub(
+                r"^(--- a/|\+\+\+ b/)", rf"\g<1>{name}/", patch, flags=re.M), flags=re.M))
+        return "".join(out)
+
+    def remove(self):
+        for w in self.parts.values():
+            w.remove()
+
+
+def workspace(task):
+    return MultiWorkspace(task) if "parts" in task else Workspace(task)
+
+
+def score_task(task, ws):
+    """(the task's patch, its score): score_features, or in a two-codebase task each part's on its own repository's
+    patch, every feature's results in the task's order."""
+    if "parts" not in task:
+        patch = ws.patch()
+        return patch, score_features(task, patch)
+    patches, out = ws.part_patches(), {"correct": True, "features_passed": 0, "features": 0, "patch_lines": 0,
+                                       "eval_error": None, "_test_output": {}}
+    for i, p in enumerate(task["parts"]):
+        r = score_features(p, patches[p["name"]])
+        out["correct"] &= r["correct"]
+        out["features_passed"] += r["features_passed"]
+        out["features"] += r["features"]
+        out["patch_lines"] += r["patch_lines"]
+        out[f"feature{i + 1}_passed"] = r["feature1_passed"]
+        out["_test_output"].update({f"{p['name']}:{k}": v for k, v in r["_test_output"].items()})
+    return ws.patch(), out
+
+
 def _put_patch(sb, filename, content):
     """A patch into the sandbox's /patches. CooperBench's _write_patch passes it base64-encoded as one command-line
     argument, which fails for patches over ~96 KB (Linux limits one argument to 128 KB: "Argument list too long"); on
@@ -337,8 +498,10 @@ def score_features(task, patch, timeout=COMMAND_TIMEOUT):
             "_test_output": {f"feature{f}": r["output"] for f, r in results.items()}}
 
 
-def edit_tools(workspace, agent="agent", gate=None):
+def edit_tools(workspace, agent="agent", gate=None, task=None):
     """The edit tools, each passing through gate(agent, tool, path, apply) when given (the write-ahead log)."""
+    where = ("Path starting with the repository's name (" + ", ".join(p["name"] for p in task["parts"]) + ")"
+             if task and "parts" in task else "Path relative to /workspace/repo")
     def wrap(name, fn):
         def call(path, **kw):
             if gate is None:
@@ -349,33 +512,35 @@ def edit_tools(workspace, agent="agent", gate=None):
     return {
         "write_file": (wrap("write_file", lambda path, content: workspace.write_file(path, content)), s(
             "write_file", "Create a file, or replace its whole content.",
-            {"path": {"type": "string", "description": "Path relative to /workspace/repo"},
+            {"path": {"type": "string", "description": where},
              "content": {"type": "string", "description": "The file's full new content"}})),
         "replace_in_file": (wrap("replace_in_file", lambda path, old, new: workspace.replace_in_file(path, old, new)), s(
             "replace_in_file", "Replace one exact occurrence of `old` in a file with `new`.",
-            {"path": {"type": "string", "description": "Path relative to /workspace/repo"},
+            {"path": {"type": "string", "description": where},
              "old": {"type": "string", "description": "Exact text to replace; must occur exactly once"},
              "new": {"type": "string", "description": "The replacement text"}})),
         "delete_file": (wrap("delete_file", lambda path: workspace.delete_file(path)), s(
-            "delete_file", "Delete a file.", {"path": {"type": "string", "description": "Path relative to /workspace/repo"}})),
+            "delete_file", "Delete a file.", {"path": {"type": "string", "description": where}})),
     }
 
 
 class EditSession:
-    """The single agent with read-only bash and the edit tools (agent.py --edit-tools): Session's interface."""
+    """The single agent with read-only bash and the edit tools (agent.py --edit-tools): Session's interface. In a
+    two-codebase task, both repositories side by side (MultiWorkspace)."""
 
     def __init__(self, task):
         self.task, self.reminded = task, False
-        self.ws = Workspace(task)
-        self.tools = {"execute_bash": (lambda command: self.ws.bash(command), _schema(
-            "execute_bash", "Run a bash command in /workspace/repo (read-only: changes to the repository are discarded) "
-            "and return its output and exit code.", {"command": {"type": "string", "description": "The bash command to run"}})),
-            **edit_tools(self.ws)}
+        self.ws = workspace(task)
+        self.system_prompt = edit_prompt(task)
+        multi = "parts" in task
+        self.tools = {"execute_bash": ((lambda command, repo=None: self.ws.bash(command, repo=repo)) if multi
+                                       else (lambda command: self.ws.bash(command)), bash_schema(task)),
+                      **edit_tools(self.ws, task=task)}
 
     task_prompt = Session.task_prompt
 
     def score(self):
-        r = score_features(self.task, patch := self.ws.patch())
+        patch, r = score_task(self.task, self.ws)
         return {**r, "reminded": self.reminded, "_patch": patch}
 
     def close(self):
