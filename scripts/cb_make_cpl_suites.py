@@ -4,6 +4,7 @@
 Setups (the team-vs-single budget: one 131k-token context and 200 model calls per pair, split evenly among a team's
 agents; the concurrent teams on the simulated clock, as if each agent had a model server of its own):
 - single: one agent, both features (--edit-tools, 200 calls)
+- L1:     two agents at once, write-ahead log with nothing enforced (added by the user, 2026-12-07)
 - L6:     two agents at once, write-ahead log with file locks
 - L6fnx:  L6 with enforced function locks (--lock-grain function-only: claims on single functions only)
 - L7:     the two agents taking turns
@@ -26,6 +27,7 @@ SIM = "--sim-clock --sim-latency 0.06,8221,142.9"
 TEAM = "--topology agent-driven --comm none"
 SETUPS = {
     "single": "--edit-tools --max-turns 200",
+    "L1": f"{TEAM} --wal-level L1 {SIM}",
     "L6": f"{TEAM} --wal-level L6 {SIM}",
     "L6fnx": f"{TEAM} --wal-level L6 --lock-grain function-only {SIM}",
     "L7": f"{TEAM} --wal-level L7",

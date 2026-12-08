@@ -39,7 +39,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # agent (--context-per-agent: kinds end in -cpa128k); the concurrent teams on the simulated clock (-sim)
 SCALE = "--scale" in sys.argv
 # --cpl: the three coupling levels (cpl_heavy, cpl_medium, cpl_sep; runs cp01-cp05, 2026-12-07): single, L6, L6fnx
-# (enforced function locks), L7, L0 if run; the team-vs-single budget (--context-total 131072), concurrent teams on the clock
+# (enforced function locks), L7, L1 (added by the user), L0 if run; the team-vs-single budget (--context-total 131072), concurrent teams on the clock
 CPL = "--cpl" in sys.argv
 OWN = "--own" in sys.argv or SCALE or CPL   # implies the context columns: those runs also split 131,072 tokens among a team's agents
 CTX = "--ctx" in sys.argv or OWN
@@ -56,8 +56,8 @@ if SCALE:
     SETUPS = {"single": "sas-et-rc", "L0": "agent-driven-none-rc", "L6": "agent-driven-none-L6-rc",
               "L6fn": "agent-driven-none-L6-fn-rc", "L6s": "agent-driven-none-L6s-rc", "L7": "agent-driven-none-L7-rc"}
 if CPL:
-    SETUPS = {"single": "sas-et-rc", "L0": "agent-driven-none-rc", "L6": "agent-driven-none-L6-rc",
-              "L6fnx": "agent-driven-none-L6-fnx-rc", "L7": "agent-driven-none-L7-rc"}
+    SETUPS = {"single": "sas-et-rc", "L0": "agent-driven-none-rc", "L1": "agent-driven-none-L1-rc",
+              "L6": "agent-driven-none-L6-rc", "L6fnx": "agent-driven-none-L6-fnx-rc", "L7": "agent-driven-none-L7-rc"}
 if CTX:
     SETUPS = {k: v + ("-cpa128k" if SCALE else "-ctx128k") for k, v in SETUPS.items()}
 # --sim: the concurrent teams ran on the simulated clock (runs sc01-sc05 on sep/coup, 2026-12-02): their kinds end in
@@ -65,7 +65,7 @@ if CTX:
 # concurrency) their working time with each model call's real duration replaced by its dedicated-server latency.
 SIM = "--sim" in sys.argv or SCALE or CPL
 if SIM:
-    SETUPS = {k: v + ("-sim" if k in ("L0", "L6", "L6fn", "L6fnx", "L6s") else "") for k, v in SETUPS.items()}
+    SETUPS = {k: v + ("-sim" if k in ("L0", "L1", "L6", "L6fn", "L6fnx", "L6s") else "") for k, v in SETUPS.items()}
 sys.path.insert(0, str(ROOT))
 import vclock  # noqa: E402
 
@@ -189,7 +189,8 @@ def boot(per_task_values, n=10000, seed=0):
 
 PAIRS = [("L0", "single"), ("L6", "single"), ("L5", "single"), ("L1", "L0"), ("L2", "L0"), ("L5", "L0"), ("L6", "L0"),
          ("L6", "L5"), ("L3", "L0"), ("L4", "L0"), ("L5", "L3"), ("L6", "L4"), ("L7", "single"), ("L6", "L7"), ("L6fn", "L6"), ("L6fn", "single"), ("L6fn", "L7"),
-         ("L6s", "L6"), ("L6s", "single"), ("L6s", "L0"), ("L6fnx", "L6"), ("L6fnx", "single"), ("L6fnx", "L7")]
+         ("L6s", "L6"), ("L6s", "single"), ("L6s", "L0"), ("L6fnx", "L6"), ("L6fnx", "single"), ("L6fnx", "L7"),
+         ("L6", "L1"), ("L1", "single"), ("L1", "L7")]
 paired = {}
 for (subset, name), tasks in by_task.items():
     out[f"{subset} {name}"]["solved_ci"] = [round(v, 3) for v in boot(st.mean(v) for v in tasks.values())[1:]]
