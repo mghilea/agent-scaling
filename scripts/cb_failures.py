@@ -323,6 +323,10 @@ def main(argv):
             if r["features_passed"] < r["features"] and (run.name, r["id"]) not in skip and r["id"] in specs[cfg["subset"]]:
                 if setup_of(kind_of(run)) == "single" or (run / "traces" / f"{r['id']}.json").exists():
                     jobs.append((run, specs[cfg["subset"]][r["id"]], {**r, "_subset": cfg["subset"]}))
+    # interleaved across runs (each run's first task, then each run's second, ...), so a stopped job leaves every setup
+    # partly done rather than some done and others untouched
+    rank = collections.Counter()
+    jobs = [j for _, j in sorted(((rank.update([j[0]]) or rank[j[0]], k), j) for k, j in enumerate(jobs))]
     jobs = jobs[:int(argv[argv.index("--limit") + 1])] if "--limit" in argv else jobs
     print(f"{len(jobs)} failed tasks to look at, {workers} at a time", flush=True)
     lock = threading.Lock()
