@@ -35,7 +35,9 @@ TAGS = [f"sx{i:02d}" for i in range(1, 6)] if SCALE else [f"cp{i:02d}" for i in 
 SUBSETS = ["big4", "big8"] if SCALE else ["cpl_heavy", "cpl_medium", "cpl_sep"]
 BUDGET = "cpa128k" if SCALE else "ctx128k"
 SETUPS = {"L1": "agent-driven-none-L1-rc", "L6": "agent-driven-none-L6-rc",
-          **({"L6fn": "agent-driven-none-L6-fn-rc"} if SCALE else {"L6fnx": "agent-driven-none-L6-fnx-rc"}),
+          **({"L6fn": "agent-driven-none-L6-fn-rc"} if SCALE else {"L6fnx": "agent-driven-none-L6-fnx-rc",
+                                                                   "L6rel": "agent-driven-none-L6-ttl60-rel-rc",
+                                                                   "L6fnxrel": "agent-driven-none-L6-fnx-ttl60-rel-imp-rc"}),
           **({"L0": "agent-driven-none-rc"} if SCALE else {})}
 TTLS = (30, 60, 120, 300)
 CONFLICT = ("no_conflict", "no_redo")
@@ -134,7 +136,7 @@ def per_task(d, r):
                         saved[f"conflict{ttl}"] += dt * any(x <= e["t"] <= y for h in by_key[last_claim]
                                                             for x, y in expired(h, ttl))
                     saved["conflict_attributed"] += dt
-            elif k in ("wal_refused", "wal_intend", "wal_read"):
+            elif k in ("wal_refused", "wal_intend", "wal_read", "wal_release"):
                 time["protocol"] += dt
             else:
                 time["work"] += dt

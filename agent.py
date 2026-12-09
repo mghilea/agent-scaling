@@ -591,6 +591,12 @@ def main():
     ap.add_argument("--claim-ttl", type=int,
                     help="with --wal-level: seconds a claim stays open without its change (default 90; cooperbench: "
                          "600 seconds without an edit to the claimed file)")
+    ap.add_argument("--release-before-tests", action="store_true",
+                    help="cooperbench teams with a claim-checking WAL level: a wal_release tool, and test commands "
+                         "(pytest, go test, npm test, ...) refused while the agent holds claims (user, 2026-12-09)")
+    ap.add_argument("--shared-imports", action="store_true",
+                    help="with --lock-grain function or function-only: import statements are a claim target of their "
+                         "own, path::<imports>, that teammates can hold at the same time (user, 2026-12-09)")
     ap.add_argument("--team-complete", default="all", choices=["all", "first"],
                     help="appworld teams: all (default since 2026-11-17): the task ends once every agent has called "
                          "complete_task (or stopped), with the answer most gave; first: the first call ends it (earlier runs)")
@@ -665,6 +671,10 @@ def main():
         sys.exit("--wal-level L7 (agents taking turns) is for CooperBench teams")
     if args.seq_reverse and args.wal_level != "L7":
         sys.exit("--seq-reverse goes with --wal-level L7")
+    if args.release_before_tests and not (cb and args.wal_level in ("L2", "L3", "L4", "L5", "L6", "L6s", "L7")):
+        sys.exit("--release-before-tests is for CooperBench teams at a WAL level that checks claims (L2-L7)")
+    if args.shared_imports and args.lock_grain == "file":
+        sys.exit("--shared-imports goes with --lock-grain function or function-only")
     if args.lock_grain != "file" and not (cb and args.wal_level in ("L2", "L3", "L4", "L5", "L6", "L6s", "L7")):
         sys.exit(f"--lock-grain {args.lock_grain} is for CooperBench teams at a WAL level that checks claims (L2-L7)")
     if args.sim_clock and not (cb and args.topology == "agent-driven" and args.wal_level != "L7"):
@@ -730,6 +740,8 @@ def main():
     topo_name += f"-tb{args.turn_budget}" if args.turn_budget else ""
     topo_name += f"-{args.wal_level}" if args.wal_level else ""
     topo_name += {"function": "-fn", "function-only": "-fnx"}.get(args.lock_grain, "")
+    topo_name += f"-ttl{args.claim_ttl}" if cb and args.wal_level and args.claim_ttl != 600 else ""  # cooperbench only: AppWorld runs keep their names
+    topo_name += ("-rel" if args.release_before_tests else "") + ("-imp" if args.shared_imports else "")
     topo_name += "-cfirst" if aw and driven and args.team_complete == "first" else ""
     kind = "ask" if args.ask else ("sas" if not multi else topo_name) + ("-et" if cb and not multi and args.edit_tools else "") + \
         ("-rc" if args.repair_calls else "") + (f"-ctx{args.context_total // 1024}k" if args.context_total else "") + \
@@ -787,7 +799,8 @@ def main():
                                          claim_ttl=args.claim_ttl, max_turns=args.max_turns,
                                          sequential=args.wal_level == "L7", reverse=args.seq_reverse,
                                          latency=vclock.Latency(*[float(x) for x in args.sim_latency.split(",") if x])
-                                         if args.sim_clock else None, grain=args.lock_grain)
+                                         if args.sim_clock else None, grain=args.lock_grain,
+                                         release_tests=args.release_before_tests, shared_imports=args.shared_imports)
             elif driven:
                 r = agent_driven.run(t["question"], make_agent, args.agents, args.comm, log_message, seed=t["id"],
                                      coordinate=args.coordinate, browsecomp=bool(bc), split=args.split,

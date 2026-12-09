@@ -11,16 +11,28 @@ declarations (function, class, const/let/var, interface, type, enum) and the met
 file is one region, <module>.
 
 changed(path, before, after) gives the regions an edit changes (the enforced function locks, --lock-grain function-only).
+
+With imports=True (agent.py --shared-imports, user 2026-12-09) a file's import statements are a region of their own,
+path::<imports>, and <module> is the rest of the code outside functions and classes: Python's top-level imports (and
+top-level if/try blocks of nothing but imports, e.g. `if TYPE_CHECKING:`), Go's import declarations, Rust's top-level
+use and extern crate, TypeScript's and JavaScript's import statements and re-exports (export ... from).
 """
 import ast
 import difflib
 import re
 
 MODULE = "<module>"
+IMPORTS = "<imports>"
 
 
-def regions(path, text):
-    """[(name, first line, last line)] (1-based, inclusive), innermost regions after the ones containing them."""
+def regions(path, text, imports=False):
+    """[(name, first line, last line)] (1-based, inclusive), innermost regions after the ones containing them; with
+    imports, each import statement as an <imports> region."""
+    out = _regions(path, text)
+    return out + [(IMPORTS, a, b) for a, b in import_spans(path, text)] if imports else out
+
+
+def _regions(path, text):
     if path.endswith(".py"):
         try:
             return _python(text)
@@ -44,9 +56,9 @@ def region_of(regs, line):
     return best[0] if best else MODULE
 
 
-def touched(path, text, a, b):
+def touched(path, text, a, b, imports=False):
     """The regions lines a..b of the file fall in."""
-    regs = regions(path, text)
+    regs = regions(path, text, imports)
     return {region_of(regs, line) for line in range(a, b + 1)} or {MODULE}
 
 
@@ -59,7 +71,7 @@ def lines_of(text, old):
     return first, first + old.count("\n") - (1 if old.endswith("\n") else 0)
 
 
-def changed(path, before, after):
+def changed(path, before, after, imports=False):
     """The regions an edit changes: those of the non-blank lines it removes or rewrites (where they were in the file
     before) and of the non-blank lines it adds (where they are in the file after). Lines it leaves as they were, like the
     text around an insertion, don't count, so adding a function between two others changes only the new one. before is
@@ -72,8 +84,8 @@ def changed(path, before, after):
     hi = 0
     while hi < min(len(a), len(b)) - lo and a[len(a) - 1 - hi] == b[len(b) - 1 - hi]:
         hi += 1
-    ra = regions(path, before) if before else []
-    rb = regions(path, after) if after else []
+    ra = regions(path, before, imports) if before else []
+    rb = regions(path, after, imports) if after else []
     out = set()
     sm = difflib.SequenceMatcher(None, a[lo:len(a) - hi], b[lo:len(b) - hi], autojunk=False)
     for op, i1, i2, j1, j2 in sm.get_opcodes():
@@ -86,9 +98,123 @@ def changed(path, before, after):
     return out
 
 
-def names(path, text):
-    """Every region's name, in file order, with <module>."""
-    return [MODULE] + [n for n, _, _ in sorted(regions(path, text), key=lambda r: r[1])]
+def names(path, text, imports=False):
+    """Every region's name, in file order, with <module> (and <imports>)."""
+    return [MODULE] + ([IMPORTS] if imports else []) + [n for n, _, _ in sorted(_regions(path, text), key=lambda r: r[1])]
+
+
+# ---- import statements (imports=True) ----------------------------------------------------------------------------
+def import_spans(path, text):
+    """[(first line, last line)] of each top-level import statement (1-based, inclusive)."""
+    if path.endswith(".py"):
+        try:
+            return _py_imports(text)
+        except SyntaxError:
+            return _py_imports_indent(text)
+    if path.endswith(".go"):
+        return _go_imports(text)
+    if path.endswith(".rs"):
+        return _rs_imports(text)
+    if path.endswith(_TS_EXT):
+        return _ts_imports(text)
+    return []
+
+
+def _py_only_imports(nodes):
+    """Statements that only import (or set a flag): a block of them is an import block (if TYPE_CHECKING:, try/except
+    ImportError)."""
+    for n in nodes:
+        if isinstance(n, (ast.Import, ast.ImportFrom, ast.Pass)):
+            continue
+        if isinstance(n, (ast.Assign, ast.AnnAssign)) and isinstance(n.value, ast.Constant):
+            continue
+        if isinstance(n, ast.If) and _py_only_imports(n.body + n.orelse):
+            continue
+        if isinstance(n, ast.Try) and _py_only_imports(n.body + n.orelse + n.finalbody +
+                                                       [s for h in n.handlers for s in h.body]):
+            continue
+        return False
+    return True
+
+
+def _py_imports(text):
+    out = []
+    for n in ast.parse(text).body:
+        if isinstance(n, (ast.Import, ast.ImportFrom)) or (
+                isinstance(n, (ast.If, ast.Try)) and any(isinstance(x, (ast.Import, ast.ImportFrom)) for x in ast.walk(n))
+                and _py_only_imports([n])):
+            out.append((n.lineno, n.end_lineno))
+    return out
+
+
+def _py_imports_indent(text):
+    lines, out, i = text.split("\n"), [], 0
+    while i < len(lines):
+        line = lines[i]
+        if re.match(r"^(import\s|from\s+\S+\s+import\b)", line):
+            j = i
+            if "(" in line and ")" not in line:
+                while j + 1 < len(lines) and ")" not in lines[j]:
+                    j += 1
+            while lines[j].rstrip().endswith("\\") and j + 1 < len(lines):
+                j += 1
+            out.append((i + 1, j + 1))
+            i = j
+        i += 1
+    return out
+
+
+def _go_imports(text):
+    lines, out, i = text.split("\n"), [], 0
+    while i < len(lines):
+        if re.match(r"^import\s*\(", lines[i]):
+            j = i
+            while j + 1 < len(lines) and not lines[j].strip().startswith(")"):
+                j += 1
+            out.append((i + 1, j + 1))
+            i = j
+        elif re.match(r"^import\s", lines[i]):
+            out.append((i + 1, i + 1))
+        i += 1
+    return out
+
+
+def _rs_imports(text):
+    lines, out, i = text.split("\n"), [], 0
+    while i < len(lines):
+        if re.match(r"^(?:pub(?:\([^)]*\))?\s+)?use\s|^extern\s+crate\s", lines[i]):
+            j = i
+            while j + 1 < len(lines) and not lines[j].split("//")[0].rstrip().endswith(";"):
+                j += 1
+            out.append((i + 1, j + 1))
+            i = j
+        i += 1
+    return out
+
+
+_TS_IMPORT = re.compile(r"^(?:import\b(?!\s*\()|export\s+(?:type\s+)?(?:\*|\{))")
+_TS_FROM_END = re.compile(r"""\bfrom\s*['"][^'"]*['"]\s*;?\s*(?://.*)?$""")
+_TS_BARE = re.compile(r"""^import\s*['"][^'"]*['"]\s*;?\s*(?://.*)?$""")
+_TS_NEXT = re.compile(r"^(?:import|export|const|let|var|function|class|interface|type|enum|declare|async|@)\b")
+
+
+def _ts_imports(text):
+    """import statements (import x from 'y', import 'y', multi-line import { ... } from 'y') and re-exports (export * from
+    'y', export { a } from 'y'); an export { a } without from is not one."""
+    lines, out, i = text.split("\n"), [], 0
+    while i < len(lines):
+        if _TS_IMPORT.match(lines[i]):
+            if _TS_BARE.match(lines[i]):
+                out.append((i + 1, i + 1))
+            else:
+                j = i
+                while j < len(lines) and not _TS_FROM_END.search(lines[j]) and (j == i or not _TS_NEXT.match(lines[j])):
+                    j += 1
+                if j < len(lines) and _TS_FROM_END.search(lines[j]):
+                    out.append((i + 1, j + 1))
+                    i = j
+        i += 1
+    return out
 
 
 # ---- Python ------------------------------------------------------------------------------------------------------

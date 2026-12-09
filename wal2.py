@@ -258,6 +258,21 @@ class Log:
             for c in self.claims.pop(me, []):
                 self._append("", "release", owner=me, claim=c.show(), intent=c.intent, reason=reason)
 
+    def release(self, me, claims, reason="released"):
+        """Close some of an agent's open claims (cooperbench's wal_release), so teammates see them free."""
+        with self.lock:
+            mine = self.claims.get(me, [])
+            for c in claims:
+                if c in mine:
+                    mine.remove(c)
+                    self._append("", "release", owner=me, claim=c.show(), intent=c.intent, reason=reason)
+
+    def _shared(self, ids):
+        """Whether ids are all targets that teammates may hold at the same time (the adapter's shared(id): with
+        cooperbench's --shared-imports a file's imports), so a claim overlapping only in them is no conflict."""
+        f = getattr(self.adapter, "shared", None)
+        return bool(ids) and f is not None and all(f(i) for i in ids)
+
     def _matches(self, claim, action):
         """Whether a claim covers a write: the same app and API (or the same record path), and the record's id."""
         if claim.app != action.app:
@@ -275,7 +290,7 @@ class Log:
             if agent == me:
                 continue
             for c in claims:
-                if action.ids and self._matches(c, action):
+                if action.ids and self._matches(c, action) and not self._shared(set(action.ids) & c.ids):
                     return agent, c
                 if action.ids or c.app != action.app or c.api != action.api:
                     continue
@@ -430,7 +445,7 @@ class Log:
                     if o.app != c["app"]:
                         continue
                     if c["ids"] and (o.api == c["api"] or self.adapter.path(o.app, o.api) == same_path) \
-                            and o.ids & set(c["ids"]):
+                            and o.ids & set(c["ids"]) and not self._shared(o.ids & set(c["ids"])):
                         return "no_conflict", f"{agent}'s open claim {o.show()} (intent #{o.intent})"
                     if not c["ids"] and o.api == c["api"] and _norm(o.target) == _norm(c["target"]):
                         return "no_conflict", f"{agent}'s open claim {o.show()} (intent #{o.intent})"
@@ -579,7 +594,7 @@ class Log:
                                                             "relevant_catchup", "relevant_read", "no_conflict", "no_redo",
                                                             "finishing", "subscribed_catchup")},
                 "wal_delivered": kinds["wal_delivered"],
-                **{f"wal_released_{r}": releases[r] for r in ("stopped", "expired", "completed", "abandoned")}}
+                **{f"wal_released_{r}": releases[r] for r in ("stopped", "expired", "completed", "abandoned", "released")}}
 
 
 def team_concurrency(events, logged, accepted):

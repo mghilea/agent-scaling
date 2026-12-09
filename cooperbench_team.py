@@ -25,6 +25,15 @@ stops, or when the file goes claim_ttl seconds without an edit. The levels are w
 - L5: L3, plus no edit or claim on a file a teammate holds an open claim on;
 - L6: L4, plus the same conflict rule.
 
+Options (user, 2026-12-09), each its own switch, to shorten how long claims block teammates:
+- claim_ttl (agent.py --claim-ttl): seconds a claim stays open without an edit under it (default 600);
+- release_tests (--release-before-tests): a wal_release tool, and test commands (is_test: pytest, python -m unittest,
+  go test, npm test, ...) refused while the agent holds claims, so it releases what it edited before testing and
+  claims it again with wal_intend to change it after;
+- shared_imports (--shared-imports, function-level claims): a file's import statements are a target of their own,
+  path::<imports> (regions.py), which teammates may hold at the same time: claimed in the intent like any function,
+  never a conflict.
+
 The work ends when every agent has stopped (replied without a tool call, or run out of turns), or at the time limit.
 It is scored on the final repository: every feature's hidden tests (cooperbench_bench.score_features). The task counts
 as solved only if all of them pass.
@@ -120,6 +129,55 @@ CONFLICT_FNX = ("An intent or an edit is also refused if a teammate holds an ope
                 "can claim them then.")
 
 
+# --release-before-tests (user, 2026-12-09)
+RELEASE_TEXT = ("When you have made the edits a claim was for, release it with wal_release before you run tests: running "
+                "tests (pytest, python -m unittest, go test, npm test, ...) is refused while you hold claims, so that "
+                "teammates waiting for that code can go ahead. To change it again after testing, claim it again with "
+                "wal_intend.")
+# --shared-imports (user, 2026-12-09)
+IMPORTS_TEXT = ("Import statements are a target of their own, path::<imports> (path::<module> is then the rest of the code "
+                "outside functions and classes). Claim it like a function to add or change imports; it is shared: "
+                "teammates can hold it at the same time, so a claim on it never blocks anyone.")
+_SEP = re.compile(r"&&|\|\||[;|&()\n`]|\$\(")
+_WRAPPERS = {"timeout", "time", "env", "nice", "nohup", "stdbuf", "xvfb-run", "sudo"}
+_RUNNERS = {"pytest", "py.test", "tox", "nox", "jest", "vitest", "mocha"}
+
+
+def is_test(command):
+    """Whether a bash command runs tests: a test runner (pytest, tox, jest, ...), python -m pytest/unittest, a test file
+    run with python (test_x.py, x_test.py, tests/...), go test, cargo test, npm/yarn/pnpm test, make test/check; also
+    behind env settings, timeout and the like, uv/poetry run, npx, and in any part of a command line (&&, ;, |)."""
+    for part in _SEP.split(str(command)):
+        try:
+            w = shlex.split(part)
+        except ValueError:
+            w = part.split()
+        while w and (re.match(r"^\w+=", w[0]) or w[0] in _WRAPPERS or w[0].startswith("-") or re.match(r"^\d+[smh]?$", w[0])):
+            w = w[1:]
+        if len(w) >= 2 and w[0] in ("uv", "poetry", "pdm", "hatch", "pipenv") and w[1] == "run":
+            w = w[2:]
+        if w and w[0] in ("npx", "bunx"):
+            w = w[1:]
+        if not w:
+            continue
+        prog, args = os.path.basename(w[0]), w[1:]
+        if prog in _RUNNERS:
+            return True
+        if re.match(r"^python[\d.]*$", prog):
+            if "-m" in args and args.index("-m") + 1 < len(args) and args[args.index("-m") + 1] in ("pytest", "unittest", "nose2"):
+                return True
+            first = next((a for a in args if not a.startswith("-")), "")
+            if "-c" not in args and re.search(r"(^|/)(test_[^/]*|[^/]*_test|tests?/.*)\.py$", first):
+                return True
+        if prog in ("go", "cargo") and args[:1] == ["test"]:
+            return True
+        if prog in ("npm", "yarn", "pnpm", "bun") and "test" in args[:2]:
+            return True
+        if prog == "make" and any(a in ("test", "tests", "check") for a in args):
+            return True
+    return False
+
+
 def multi_text(text, task):
     """A text for one repository, made to fit a two-codebase task (cooperbench_bench.MultiWorkspace): repositories in
     the plural, and paths starting with a repository's name."""
@@ -143,7 +201,7 @@ def _multi_schema(schema, task):
     return json.loads(multi_text(json.dumps(schema), task)) if "parts" in task else schema
 
 
-def wal_text(level, claim_ttl=CLAIM_TTL, grain="file"):
+def wal_text(level, claim_ttl=CLAIM_TTL, grain="file", release=False, imports=False):
     if level not in RULES:
         raise ValueError(f"CooperBench teams have WAL levels {', '.join(RULES)}, not {level}")
     rules = RULES[level]
@@ -154,7 +212,8 @@ def wal_text(level, claim_ttl=CLAIM_TTL, grain="file"):
     if level != "L1":
         rules += " A refused edit returns a message that says why; nothing is changed."
     text = {"function": WAL_TEXT_FN, "function-only": WAL_TEXT_FNX}.get(grain, WAL_TEXT)
-    return text.format(ttl=claim_ttl, rules=rules)
+    return text.format(ttl=claim_ttl, rules=rules) + (f"\n{IMPORTS_TEXT}" if imports else "") + \
+        (f"\n{RELEASE_TEXT}" if release else "")
 
 
 class FileAdapter:
@@ -195,6 +254,10 @@ class RegionAdapter(FileAdapter):
     def unclaimed(self, action):
         return ", ".join(sorted(action.ids))
 
+    def shared(self, i):
+        """--shared-imports: a file's imports may be claimed by several agents at once."""
+        return self.team.imports and i.endswith("::" + regions.IMPORTS)
+
 
 class EditFailed(Exception):
     """An edit the workspace rejected (e.g. `old` not found); its message is what the agent is told."""
@@ -207,8 +270,13 @@ def _schema(name, description, params, required):
 
 class Team:
     def __init__(self, task, make_agent, run_dir, level=None, claim_ttl=CLAIM_TTL, max_turns=100, sequential=False,
-                 reverse=False, latency=None, grain="file"):
+                 reverse=False, latency=None, grain="file", release_tests=False, shared_imports=False):
         self.t0 = wal2.now()
+        self.release_tests, self.imports = release_tests, shared_imports
+        # simulated clock: a wal_wait blocked on a teammate's claim wakes when the claim expires, not only at a
+        # teammate's next action; only with a claim lifetime other than the default (2026-12-09), so runs with the
+        # default keep their earlier behaviour (agents act every few seconds, so it seldom differed with 600 s)
+        self.exact_expiry = claim_ttl != CLAIM_TTL
         self.grain = grain   # "file"; "function": claims on single functions (regions.py) or whole files;
         # "function-only": claims on single functions only, an edit's functions from the lines it changes
         if grain not in ("file", "function", "function-only"):
@@ -247,6 +315,10 @@ class Team:
             self.wal_path.unlink()
         if self.fn and (not level or level == "L1"):
             raise ValueError("function-level claims need a WAL level that checks claims (L2-L6)")
+        if self.release_tests and (not level or level == "L1"):
+            raise ValueError("releasing before tests needs a WAL level that checks claims (L2-L6)")
+        if self.imports and not self.fn:
+            raise ValueError("shared imports go with function-level claims")
         adapter = RegionAdapter(self) if self.fn else FileAdapter()
         self.log = (wal2.Log(level, adapter, self.wal_path, self.lock, self.event, t0=self.t0, claim_ttl=claim_ttl)
                     if level else None)
@@ -254,7 +326,11 @@ class Team:
         self.subs = {me: {} for me in self.ids}
         if self.log and "subscribed_catchup" in self.log.rules:
             self.log.subscriptions = self._followed
-        channels = NO_CHANNELS if not level else NO_CHANNELS_WAL + "\n\n" + wal_text(level, claim_ttl, self.grain)
+        if self.log and self.release_tests:  # a claim is also freed when its holder releases it
+            adapter.conflict_hint = adapter.conflict_hint.replace("posts an intent without it or stops",
+                                                                  "posts an intent without it, releases it or stops")
+        channels = NO_CHANNELS if not level else NO_CHANNELS_WAL + "\n\n" + wal_text(
+            level, claim_ttl, self.grain, release=self.release_tests, imports=self.imports)
         self.agents = {}
         for me in self.ids:
             tools = {"execute_bash": (lambda command, repo=None, me=me: self.bash(me, command, repo),
@@ -294,6 +370,15 @@ class Team:
     def bash(self, me, command, repo=None):
         if self.expired:
             return TIME_UP
+        if self.release_tests and self.log and is_test(command):
+            with self.lock:
+                self.log._expire()
+                held = [c.target for c in self.log.claims.get(me, [])]
+            if held:
+                self.event(me, "wal_refused", rule="release_before_test", call=str(command)[:200], held=len(held))
+                return (f"[WAL] Refused: you hold claims ({', '.join(held)}). Release them with wal_release before "
+                        "running tests, so teammates waiting for that code can go ahead; claim again with wal_intend if "
+                        "you need to change it after. Nothing was run.")
         out = self.ws.bash(command, agent=me, **({"repo": repo} if self.multi else {}))
         self.event(me, "bash", command=str(command)[:300], discarded="[note] bash can't change" in out,
                    **({"repo": repo} if self.multi else {}))
@@ -313,7 +398,7 @@ class Team:
         """A whole-file claim's ids: every region of the file now, and every region of it a teammate has claimed."""
         target, rel = self.ws._resolve(rel)
         text = self._read(target) if target is not None else None
-        names = set(regions.names(rel, text)) if text is not None else {regions.MODULE}
+        names = set(regions.names(rel, text, self.imports)) if text is not None else {regions.MODULE}
         for claims in (self.log.claims.values() if self.log else []):
             names.update(c.target.split("::", 1)[1] for c in claims if c.target.startswith(rel + "::"))
         return {f"{rel}::{n}" for n in names}
@@ -355,7 +440,7 @@ class Team:
                 m, h = self._RANGE.search(command), self._HEAD.search(command)
                 span = (int(m.group(1)), int(m.group(2))) if m else (1, int(h.group(1))) if h else None
                 if text is not None and span:
-                    out += [f"{rel}::{n}" for n in regions.touched(rel, text, *span)]
+                    out += [f"{rel}::{n}" for n in regions.touched(rel, text, *span, imports=self.imports)]
                     continue
             out.append(rel)
         return out
@@ -417,7 +502,15 @@ class Team:
                 for c in claims:
                     for i in (c.ids if c.target == rel else {c.target}):
                         held.setdefault(i, f"claimed by {agent}" + (" (whole file)" if c.target == rel else ""))
-        rows = [(f"{rel}::{regions.MODULE}", "imports and code outside functions and classes")]
+        if self.imports:
+            spans = regions.import_spans(rel, text)
+            where = ", ".join(f"{x}-{y}" if y > x else f"{x}" for x, y in spans[:8]) + (", ..." if len(spans) > 8 else "")
+            rows = [(f"{rel}::{regions.IMPORTS}", "import statements" + (f", lines {where}" if spans else "")
+                     + "; shared: teammates can claim it too"),
+                    (f"{rel}::{regions.MODULE}", "code outside functions and classes, other than imports")]
+            held.pop(f"{rel}::{regions.IMPORTS}", None)
+        else:
+            rows = [(f"{rel}::{regions.MODULE}", "imports and code outside functions and classes")]
         rows += [(f"{rel}::{n}", f"lines {a}-{b}") for n, a, b in sorted(regions.regions(rel, text), key=lambda r: r[1])]
         return "\n".join(f"{name}  ({where})" + (f"  [{held[name]}]" if name in held else "") for name, where in rows)
 
@@ -443,9 +536,10 @@ class Team:
         if tool == "replace_in_file" and text is not None:
             span = regions.lines_of(text, str(args.get("old", "")))
             if span is None:   # it will fail (old isn't there exactly once): let it, under the agent's own claims
-                names = {t.split("::", 1)[1] for t in mine if t.startswith(rel + "::")} or set(regions.names(rel, text))
+                names = {t.split("::", 1)[1] for t in mine if t.startswith(rel + "::")} or set(
+                    regions.names(rel, text, self.imports))
             else:
-                names = regions.touched(rel, text, *span)
+                names = regions.touched(rel, text, *span, imports=self.imports)
             ids = {f"{rel}::{n}" for n in names}
             return ids, [] if whole else sorted(i for i in ids if i not in mine)
         ids = self.file_ids(rel)  # write_file, delete_file, a new file: the whole file
@@ -461,7 +555,7 @@ class Team:
         if tool == "replace_in_file":
             old, new = str(args.get("old", "")), str(args.get("new", ""))
             if before is None or regions.lines_of(before, old) is None:
-                ids = own or {f"{rel}::{n}" for n in regions.names(rel, before or "")}
+                ids = own or {f"{rel}::{n}" for n in regions.names(rel, before or "", self.imports)}
                 return ids, sorted(ids - mine)
             after = before.replace(old, new, 1)
         elif tool == "write_file":
@@ -471,7 +565,7 @@ class Team:
                 ids = own or {f"{rel}::{regions.MODULE}"}
                 return ids, sorted(ids - mine)
             after = None
-        ids = {f"{rel}::{n}" for n in regions.changed(rel, before, after)} or {f"{rel}::{regions.MODULE}"}
+        ids = {f"{rel}::{n}" for n in regions.changed(rel, before, after, self.imports)} or {f"{rel}::{regions.MODULE}"}
         return ids, sorted(ids - mine)
 
     def gate(self, me, tool, path, apply, **args):
@@ -591,6 +685,36 @@ class Team:
                            "description": "The files you are waiting for, relative to /workspace/repo"},
                  "timeout": {"type": "number", "description": f"Seconds to wait at most (default 300, max {WAIT_MAX})"}},
                 ["files"]))
+        if self.release_tests:
+            def release(files=None):
+                if isinstance(files, str):
+                    try:
+                        files = json.loads(files)
+                    except json.JSONDecodeError:
+                        files = [f for f in re.split(r"[,\s]+", files) if f]
+                files = [files] if isinstance(files, str) else files or []
+                wanted = []
+                for f in files:
+                    t, error = self._claim_target(f)
+                    if error:
+                        return error
+                    wanted.append(t)
+                with self.lock:
+                    self.log._expire()
+                    mine = list(self.log.claims.get(me, []))
+                    # a file names its own claim, or (function-level claims) every claim on a function in it
+                    pick = [c for c in mine if not wanted or c.target in wanted or c.target.split("::", 1)[0] in wanted]
+                    self.log.release(me, pick)
+                    left = [c.target for c in self.log.claims.get(me, [])]
+                self.event(me, "wal_release", n=len(pick), left=len(left))
+                return ((f"Released {', '.join(c.target for c in pick)}." if pick else "You held no such claim.")
+                        + (f" You still hold {', '.join(left)}." if left else " You hold no claims now."))
+            tools["wal_release"] = (release, _schema(
+                "wal_release", "Release your claims on these files or functions (every claim you hold if none are "
+                "given), so teammates can claim them. Running tests is refused while you hold claims.",
+                {"files": {"type": "array", "items": {"type": "string"},
+                           "description": ("Files or functions (path::name) to release, paths relative to "
+                                           "/workspace/repo; a file releases every claim you hold in it")}}, []))
         return tools
 
     def _sim_wait(self, me, claims, timeout):
@@ -605,8 +729,13 @@ class Team:
                 self.log._expire()
                 return [(c, hit[1]) for c in parsed if (hit := self.log._claim_conflict(me, c))]
         waited = 0.0
-        if held():
+        if held() and not self.exact_expiry:
             waited, _ = self.clock.block(me, timeout, pred=lambda: not held())
+        while held() and self.exact_expiry and waited < timeout:  # also wake when a teammate's claim expires
+            soon = self._next_expiry(me)
+            chunk = timeout - waited if soon is None else min(timeout - waited, soon + 0.01)
+            w, _ = self.clock.block(me, max(chunk, 0.01), pred=lambda: not held())
+            waited += w
         still = held()
         self.event(me, "wal_wait", waited=round(waited, 1), free=not still)
         if not still:
@@ -614,6 +743,13 @@ class Team:
                     f"{', '.join(c['target'] for c in parsed)}. Post your intent with wal_intend to claim it.")
         return (f"Still held after {waited:.0f}s: " + "; ".join(f"{c['target']} by {why}" for c, why in still)
                 + ". You can wait again, or work on something else meanwhile.")
+
+    def _next_expiry(self, me):
+        """Virtual seconds until the first of the teammates' claims expires (None if they hold none)."""
+        with self.lock:
+            t = wal2.now()
+            left = [c.t + self.log.claim_ttl - t for a, cs in self.log.claims.items() if a != me for c in cs]
+        return min(left) if left else None
 
     # ---- the team -------------------------------------------------------------------------------------------------
     def prompt(self, me):
@@ -718,7 +854,10 @@ class Team:
                 "files_edited": len(by_file), "shared_files": sum(len(a) > 1 for a in by_file.values()),
                 "crossed_edits": crossed, "overwrites": overwrites, "conflicts": crossed,
                 "bash_commands": sum(e["kind"] == "bash" for e in self.events),
-                "bash_writes_discarded": sum(e["kind"] == "bash" and e["discarded"] for e in self.events)}
+                "bash_writes_discarded": sum(e["kind"] == "bash" and e["discarded"] for e in self.events),
+                **({"wal_release_calls": sum(e["kind"] == "wal_release" for e in self.events),
+                    "wal_refused_release_before_test": sum(e["kind"] == "wal_refused" and e["rule"] == "release_before_test"
+                                                           for e in self.events)} if self.release_tests else {})}
 
     def result(self, results):
         patch = ""
@@ -779,5 +918,6 @@ class Team:
 
 
 def run(task, make_agent, run_dir, level=None, claim_ttl=CLAIM_TTL, max_turns=100, sequential=False, reverse=False,
-        latency=None, grain="file"):
-    return Team(task, make_agent, run_dir, level, claim_ttl, max_turns, sequential, reverse, latency, grain).run()
+        latency=None, grain="file", release_tests=False, shared_imports=False):
+    return Team(task, make_agent, run_dir, level, claim_ttl, max_turns, sequential, reverse, latency, grain,
+                release_tests, shared_imports).run()

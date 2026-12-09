@@ -39,7 +39,9 @@ license is unknown: keep task contents out of git and off artifact pages.
 Our harness on CooperBench (`cooperbench_bench.py`, `agent.py --benchmark cooperbench --subset core [--edit-tools]`) and teams
 (`cooperbench_team.py`, `--topology agent-driven --comm none [--wal-level L1-L6]`): one agent per feature on one shared repository;
 with edit tools bash is read-only and files change only through write_file/replace_in_file/delete_file, which the log gates with
-file-level claims (`wal_intend(plan, files)`).
+file-level claims (`wal_intend(plan, files)`). Claim options (user, 2026-12-09), each its own switch: `--claim-ttl S` (default
+600 s without an edit), `--release-before-tests` (a `wal_release` tool; test commands refused while the agent holds claims),
+`--shared-imports` (function locks: imports are `path::<imports>`, claimable by several agents at once).
 
 ## Cluster: Princeton CS Neuronic (Slurm)
 - Nodes: 8x NVIDIA L40 (46 GB each, PCIe, no NVLink), 512 GB RAM, 3.5 TB local SSD at `/scratch`,
