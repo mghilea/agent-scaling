@@ -1,0 +1,3 @@
+--benchmark cooperbench --subset cpl6_medium --context-per-agent 131072 --repair-calls --topology agent-driven --comm none --wal-level L1 --sim-clock --sim-latency 0.06,8221,142.9 --offset 0 --limit 6 --tag cu05
+--benchmark cooperbench --subset cpl6_medium --context-per-agent 131072 --repair-calls --topology agent-driven --comm none --wal-level L1 --sim-clock --sim-latency 0.06,8221,142.9 --offset 6 --limit 6 --tag cu05
+--benchmark cooperbench --subset cpl6_medium --context-per-agent 131072 --repair-calls --topology agent-driven --comm none --wal-level L1 --sim-clock --sim-latency 0.06,8221,142.9 --offset 12 --limit 6 --tag cu05

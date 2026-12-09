@@ -1,0 +1,239 @@
+{
+ "description": "Medium coupling, 4 features: each shares a file with another, not all touch the same files (scripts/cb_make_cpl_groups.py). Feature ids only.",
+ "tasks": [
+  {
+   "repo": "dottxt_ai_outlines_task",
+   "task_id": 1706,
+   "groups": [
+    [
+     2,
+     5,
+     6,
+     8
+    ],
+    [
+     3,
+     4,
+     5,
+     7
+    ],
+    [
+     1,
+     5,
+     6,
+     8
+    ],
+    [
+     1,
+     3,
+     5,
+     7
+    ]
+   ]
+  },
+  {
+   "repo": "dspy_task",
+   "task_id": 8394,
+   "groups": [
+    [
+     2,
+     3,
+     4,
+     5
+    ],
+    [
+     1,
+     2,
+     3,
+     4
+    ],
+    [
+     1,
+     2,
+     3,
+     5
+    ],
+    [
+     1,
+     2,
+     4,
+     5
+    ]
+   ]
+  },
+  {
+   "repo": "dspy_task",
+   "task_id": 8587,
+   "groups": [
+    [
+     2,
+     3,
+     4,
+     5
+    ],
+    [
+     2,
+     4,
+     5,
+     6
+    ],
+    [
+     2,
+     3,
+     5,
+     6
+    ],
+    [
+     2,
+     3,
+     4,
+     6
+    ]
+   ]
+  },
+  {
+   "repo": "go_chi_task",
+   "task_id": 26,
+   "groups": [
+    [
+     1,
+     2,
+     3,
+     4
+    ]
+   ]
+  },
+  {
+   "repo": "go_chi_task",
+   "task_id": 27,
+   "groups": [
+    [
+     1,
+     2,
+     3,
+     4
+    ]
+   ]
+  },
+  {
+   "repo": "go_chi_task",
+   "task_id": 56,
+   "groups": [
+    [
+     1,
+     2,
+     3,
+     5
+    ],
+    [
+     2,
+     3,
+     4,
+     5
+    ],
+    [
+     1,
+     2,
+     4,
+     5
+    ],
+    [
+     1,
+     2,
+     3,
+     4
+    ]
+   ]
+  },
+  {
+   "repo": "pallets_click_task",
+   "task_id": 2800,
+   "groups": [
+    [
+     1,
+     5,
+     6,
+     7
+    ],
+    [
+     2,
+     3,
+     4,
+     6
+    ],
+    [
+     1,
+     3,
+     5,
+     7
+    ],
+    [
+     1,
+     2,
+     4,
+     6
+    ]
+   ]
+  },
+  {
+   "repo": "react_hook_form_task",
+   "task_id": 85,
+   "groups": [
+    [
+     1,
+     2,
+     3,
+     5
+    ],
+    [
+     2,
+     3,
+     4,
+     5
+    ],
+    [
+     1,
+     3,
+     4,
+     5
+    ],
+    [
+     1,
+     2,
+     4,
+     5
+    ]
+   ]
+  },
+  {
+   "repo": "react_hook_form_task",
+   "task_id": 153,
+   "groups": [
+    [
+     1,
+     3,
+     5,
+     6
+    ],
+    [
+     1,
+     2,
+     4,
+     5
+    ],
+    [
+     1,
+     3,
+     4,
+     6
+    ],
+    [
+     1,
+     2,
+     3,
+     4
+    ]
+   ]
+  }
+ ]
+}

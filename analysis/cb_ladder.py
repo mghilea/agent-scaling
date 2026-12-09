@@ -40,14 +40,17 @@ ROOT = Path(__file__).resolve().parent.parent
 SCALE = "--scale" in sys.argv
 # --cpl: the three coupling levels (cpl_heavy, cpl_medium, cpl_sep; runs cp01-cp05, 2026-12-07): single, L6, L6fnx
 # (enforced function locks), L7, L1 (added by the user), L0 if run; the team-vs-single budget (--context-total 131072), concurrent teams on the clock
-CPL = "--cpl" in sys.argv
+# --cplu: the medium level with an unequal budget, teams of 2, 4 and 6 (cpl_medium, cpl4_medium, cpl6_medium; runs
+# cu01-cu05, user 2026-12-08): the same setups, but a 131k window and 100 calls per agent (-cpa128k; single: 100 calls per feature)
+CPLU = "--cplu" in sys.argv
+CPL = "--cpl" in sys.argv or CPLU
 OWN = "--own" in sys.argv or SCALE or CPL   # implies the context columns: those runs also split 131,072 tokens among a team's agents
 CTX = "--ctx" in sys.argv or OWN
 TAGS = (sys.argv[sys.argv.index("--tags") + 1].split(",") if "--tags" in sys.argv else
-        [f"sx{i:02d}" for i in range(1, 6)] if SCALE else [f"cp{i:02d}" for i in range(1, 6)] if CPL else [f"ow{i:02d}" for i in range(1, 6)] if OWN else [f"cx{i:02d}" for i in range(1, 11)] if CTX else ["fl01", "fl02"])
+        [f"sx{i:02d}" for i in range(1, 6)] if SCALE else [f"cu{i:02d}" for i in range(1, 6)] if CPLU else [f"cp{i:02d}" for i in range(1, 6)] if CPL else [f"ow{i:02d}" for i in range(1, 6)] if OWN else [f"cx{i:02d}" for i in range(1, 11)] if CTX else ["fl01", "fl02"])
 # the 4/6/8-agent scaling runs: python analysis/cb_ladder.py --subsets big4,big6,big8 --tags bg01,bg02
 SUBSETS = (sys.argv[sys.argv.index("--subsets") + 1].split(",") if "--subsets" in sys.argv else ["big4", "big8"] if SCALE
-           else ["cpl_heavy", "cpl_medium", "cpl_sep"] if CPL
+           else ["cpl_medium", "cpl4_medium", "cpl6_medium"] if CPLU else ["cpl_heavy", "cpl_medium", "cpl_sep"] if CPL
            else ["flash"] if OWN else ["flash", "flash3"])
 SETUPS = {"single": "sas-et-rc", "L0": "agent-driven-none-rc", **{f"L{i}": f"agent-driven-none-L{i}-rc" for i in range(1, 8)}}
 if OWN:
@@ -59,7 +62,7 @@ if CPL:
     SETUPS = {"single": "sas-et-rc", "L0": "agent-driven-none-rc", "L1": "agent-driven-none-L1-rc",
               "L6": "agent-driven-none-L6-rc", "L6fnx": "agent-driven-none-L6-fnx-rc", "L7": "agent-driven-none-L7-rc"}
 if CTX:
-    SETUPS = {k: v + ("-cpa128k" if SCALE else "-ctx128k") for k, v in SETUPS.items()}
+    SETUPS = {k: v + ("-cpa128k" if SCALE or CPLU else "-ctx128k") for k, v in SETUPS.items()}
 # --sim: the concurrent teams ran on the simulated clock (runs sc01-sc05 on sep/coup, 2026-12-02): their kinds end in
 # -sim. Every setup's time is then on the dedicated-server scale: the clock's for those teams; for single and L7 (no
 # concurrency) their working time with each model call's real duration replaced by its dedicated-server latency.
@@ -204,7 +207,7 @@ for subset in SUBSETS:
         paired[f"{subset} {a}-{b}"] = {"tasks": len(ids), "diff": round(m, 3), "lo": round(lo, 3), "hi": round(hi, 3)}
 
 if "--tags" not in sys.argv and "--subsets" not in sys.argv:
-    name, pname = (("cb_cpl", "cb_cpl_paired") if CPL else ("cb_own", "cb_own_paired") if OWN else ("cb_ladder_ctx", "cb_ladder_paired_ctx") if CTX else
+    name, pname = (("cb_cplu", "cb_cplu_paired") if CPLU else ("cb_cpl", "cb_cpl_paired") if CPL else ("cb_own", "cb_own_paired") if OWN else ("cb_ladder_ctx", "cb_ladder_paired_ctx") if CTX else
                    ("cb_ladder", "cb_ladder_paired"))
     (ROOT / "analysis" / f"{name}.json").write_text(json.dumps(out, indent=1))
     (ROOT / "analysis" / f"{pname}.json").write_text(json.dumps(paired, indent=1))
