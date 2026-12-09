@@ -109,6 +109,11 @@ _agent_setup() {
         fi
     fi
     source "$WORK/venv/bin/activate"
+    # FlashInfer JIT-compiles kernels with the nvcc it finds on PATH. Since nvidia-cuda-nvcc 13.5.79 (venvs built from
+    # 2026-12-09) the venv has its own bin/nvcc, a 13.5 compiler whose CUDA headers are 13.0, which CCCL refuses
+    # ("CUDA compiler and CUDA toolkit headers are incompatible"), so vLLM didn't start. Older venvs had no nvcc and
+    # fell back to /usr/local/cuda, whose compiler and headers match: use it everywhere.
+    [[ -z "${CUDA_HOME:-}" && -x /usr/local/cuda/bin/nvcc ]] && export CUDA_HOME=/usr/local/cuda
 
     # WorkBench benchmark (agent.py --benchmark workbench): its tools, tasks and evaluator.
     # Pinned so scores stay comparable; pandas is pinned to the version in WorkBench's uv.lock.
