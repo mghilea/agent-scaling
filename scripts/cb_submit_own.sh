@@ -16,7 +16,7 @@ while IFS=$'\t' read -r name servers gpus cpus mem limit; do
     # FILTER2 (a second name filter), NICE (lower priority), DEP (a --dependency) for ordering batches
     [[ -n "$FILTER2" && "$name" != *"$FILTER2"* ]] && continue
     [[ -n "$ONLY" ]] && ! grep -qx "$name" "$ONLY" && continue
-    id=$(sbatch --parsable ${NICE:+--nice=$NICE} ${DEP:+--dependency=$DEP --kill-on-invalid-dep=yes} --exclude="${EXCLUDE:-neu301,neu306,neu315,neu307,neu311,neu313,neu322}" --gres=gpu:"$gpus" -c "$cpus" --mem="$mem" --time="$limit" \
+    id=$(sbatch --parsable ${NICE:+--nice=$NICE} ${DEP:+--dependency=$DEP --kill-on-invalid-dep=yes} --exclude="${EXCLUDE:-neu301,neu306,neu315,neu307,neu311,neu313,neu322,neu314}" --gres=gpu:"$gpus" -c "$cpus" --mem="$mem" --time="$limit" \
         --job-name="ow-$name" --export=ALL,SERVERS="$servers" suite.sbatch 120b "$dir/$name.txt") || { echo "failed: $name" >&2; continue; }
     echo "$name $id" | tee -a logs/cooperbench-jobids.txt
     echo "$id" >> logs/own-jobids.txt
