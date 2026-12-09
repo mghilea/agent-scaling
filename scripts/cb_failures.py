@@ -349,7 +349,9 @@ def main(argv):
 
 
 def summary(argv):
-    """Per (budget, subset, setup): failed features per 100, by category. Only tasks already looked at count."""
+    """Per (budget, subset, setup): failed features per 100, by category. The failure rate is over every task; the
+    categories split it in the shares found among the failed features looked at so far (tasks are looked at in an
+    order interleaved across runs, so a partial pass is a sample of the failures, not of the tasks)."""
     rows = {}
     for line in open(OUT) if OUT.exists() else []:
         x = json.loads(line)
@@ -364,16 +366,16 @@ def summary(argv):
         t = table[key]
         t[f"tag:{run.name.rsplit('-', 1)[-1]}"] = 1
         for r in results(run):
-            if r["features_passed"] < r["features"] and (run.name, r["id"]) not in seen:
-                t["pending"] += r["features"] - r["features_passed"]
-                continue
             t["features"] += r["features"]
             t["failed"] += r["features"] - r["features_passed"]
+            if r["features_passed"] < r["features"] and (run.name, r["id"]) not in seen:
+                t["pending"] += r["features"] - r["features_passed"]
     for x in rows.values():
         t = table[(x["budget"], x["subset"], x["setup"])]
         t[x["category"]] += 1
     cols = ["flaky", "unreplayable", "no_edits", "entangled", "own", "overwritten", "combined"]
-    print("failed features per 100 features (tasks looked at so far); interf = overwritten + combined")
+    print("failed features per 100 features (all tasks), split by the categories' shares among the failures looked at "
+          "so far; interf = overwritten + combined")
     print(f"{'budget':10s} {'subset':12s} {'setup':7s} {'runs':>4s} {'feats':>6s} {'failed':>6s} "
           + " ".join(f"{c[:8]:>8s}" for c in cols) + f" {'interf':>6s} {'pending':>7s}")
     out = {}
@@ -382,8 +384,10 @@ def summary(argv):
         t = table[key]
         runs = sum(1 for k in t if k.startswith("tag:"))
         f = t["features"] or 1
-        per = {c: round(100 * t[c] / f, 1) for c in ["failed", *cols]}
-        per["interference"] = round(100 * (t["overwritten"] + t["combined"]) / f, 1)
+        looked = sum(t[c] for c in cols) or 1
+        per = {"failed": round(100 * t["failed"] / f, 1)}
+        per.update({c: round(100 * t["failed"] / f * t[c] / looked, 1) for c in cols})
+        per["interference"] = round(100 * t["failed"] / f * (t["overwritten"] + t["combined"]) / looked, 1)
         out[" ".join(key)] = {"runs": runs, "features": t["features"], "pending": t["pending"], **per}
         print(f"{key[0]:10s} {key[1]:12s} {key[2]:7s} {runs:4d} {t['features']:6d} {per['failed']:6.1f} "
               + " ".join(f"{per[c]:8.1f}" for c in cols) + f" {per['interference']:6.1f} {t['pending']:7d}")
