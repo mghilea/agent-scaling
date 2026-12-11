@@ -77,6 +77,9 @@ _agent_setup() {
     # ---- environment (everything lives on the node's local SSD) ----
     export WORK="/scratch/$USER"
     export UV_CACHE_DIR="$WORK/uv-cache" HF_HOME="$WORK/hf"
+    # vLLM's torch.compile cache defaults to ~/.cache/vllm, which reached 2.9 GB of the 16 GB home by 2026-12-11; on
+    # /scratch it is per node (the first start on a node compiles again, about a minute)
+    export VLLM_CACHE_ROOT="$WORK/vllm-cache"
     # A Hugging Face token (free, read-only) in ~/.config/huggingface/token, chmod 600, lifts the rate limit on anonymous
     # downloads; HF_HOME is per node, so it is passed as HF_TOKEN. Never commit it.
     if [[ -z "$HF_TOKEN" && -r "$HOME/.config/huggingface/token" ]]; then
