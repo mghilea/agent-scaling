@@ -66,6 +66,8 @@ if CPL:
     # shorter claims (user, 2026-12-09; suites/cb-rel, and for the 2/4/6 sizes suites/cb-cplu2): 60 s claim lifetime,
     # release before tests, shared imports (setups without runs are skipped)
     SETUPS.update({"L6rel": "agent-driven-none-L6-ttl60-rel-rc", "L6fnxrel": "agent-driven-none-L6-fnx-ttl60-rel-imp-rc"})
+    # fewer log tokens (user, 2026-12-11): L6fnxrel with claim on first edit, release when tests run, short log entries
+    SETUPS["L6lean"] = "agent-driven-none-L6-fnx-ttl60-imp-coe-rot-slog-rc"
 if CTX:
     SETUPS = {k: v + ("-cpa128k" if SCALE or CPLU else "-ctx128k") for k, v in SETUPS.items()}
 # --sim: the concurrent teams ran on the simulated clock (runs sc01-sc05 on sep/coup, 2026-12-02): their kinds end in
@@ -73,7 +75,7 @@ if CTX:
 # concurrency) their working time with each model call's real duration replaced by its dedicated-server latency.
 SIM = "--sim" in sys.argv or SCALE or CPL
 if SIM:
-    SETUPS = {k: v + ("-sim" if k in ("L0", "L1", "L6", "L6fn", "L6fnx", "L6s", "L6rel", "L6fnxrel") else "") for k, v in SETUPS.items()}
+    SETUPS = {k: v + ("-sim" if k in ("L0", "L1", "L6", "L6fn", "L6fnx", "L6s", "L6rel", "L6fnxrel", "L6lean") else "") for k, v in SETUPS.items()}
 sys.path.insert(0, str(ROOT))
 import vclock  # noqa: E402
 
@@ -201,7 +203,8 @@ PAIRS = [("L0", "single"), ("L6", "single"), ("L5", "single"), ("L1", "L0"), ("L
          ("L6", "L1"), ("L1", "single"), ("L1", "L7"),
          ("L6rel", "L6"), ("L6fnxrel", "L6fnx"), ("L6fnxrel", "L6rel"), ("L6rel", "L1"), ("L6fnxrel", "L1"), ("L6rel", "single"),
          ("L6fnxrel", "single"), ("L6fnxrel", "L7"),
-         ("single-seq", "single"), ("L6", "single-seq"), ("L6fnx", "single-seq"), ("L6fnxrel", "single-seq"), ("L7", "single-seq")]
+         ("single-seq", "single"), ("L6", "single-seq"), ("L6fnx", "single-seq"), ("L6fnxrel", "single-seq"), ("L7", "single-seq"),
+         ("L6lean", "L6fnxrel"), ("L6lean", "single"), ("L6lean", "single-seq"), ("L6lean", "L7")]
 paired = {}
 for (subset, name), tasks in by_task.items():
     out[f"{subset} {name}"]["solved_ci"] = [round(v, 3) for v in boot(st.mean(v) for v in tasks.values())[1:]]

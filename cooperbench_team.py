@@ -33,6 +33,14 @@ Options (user, 2026-12-09), each its own switch, to shorten how long claims bloc
 - shared_imports (--shared-imports, function-level claims): a file's import statements are a target of their own,
   path::<imports> (regions.py), which teammates may hold at the same time: claimed in the intent like any function,
   never a conflict.
+Options (user, 2026-12-11), each its own switch, to cut the log's token cost:
+- claim_on_edit (--claim-on-edit): an edit to targets the agent's intent doesn't claim claims them (an intent keeping its
+  plan and claims and adding them: wal2.Log._auto_intent) instead of being refused, unless a teammate holds one of
+  them; wal_intend is optional;
+- release_on_test (--release-on-test): running tests releases every claim the agent holds first (reason "tests"),
+  instead of refusing the command (--release-before-tests) until it calls wal_release; no wal_release tool;
+- short_log (--short-log): compact log entries (wal2.Log.lines): targets without "repo.edit", plans cut at 120
+  characters, edits without the tool name and "-> done", an agent's releases in a row on one line.
 
 The work ends when every agent has stopped (replied without a tool call, or run out of turns), or at the time limit.
 It is scored on the final repository: every feature's hidden tests (cooperbench_bench.score_features). The task counts
@@ -134,6 +142,21 @@ RELEASE_TEXT = ("When you have made the edits a claim was for, release it with w
                 "tests (pytest, python -m unittest, go test, npm test, ...) is refused while you hold claims, so that "
                 "teammates waiting for that code can go ahead. To change it again after testing, claim it again with "
                 "wal_intend.")
+# --claim-on-edit, --release-on-test (user, 2026-12-11)
+BEFORE = "Before editing: 1. read the WAL; 2. post your intent; 3. make the edits."
+BEFORE_AUTO = ("Before editing, read the WAL. You don't need to post an intent first: an edit claims what it changes for "
+               "you (see below); wal_intend is there to announce a plan or claim ahead.")
+AUTO_CLAIM = {  # the claim rule's first sentence, by lock grain -> with --claim-on-edit
+    CLAIM: "An edit to a file your intent doesn't claim claims it for you first (posted to the WAL as an intent).",
+    "An edit is refused unless your current intent claims every function it changes (or the whole file); the refusal names them.":
+        "An edit claims for you every function it changes (or the whole file) that your intent doesn't claim yet "
+        "(posted to the WAL as an intent).",
+    "An edit is refused unless your current intent claims every function it changes; the refusal names them.":
+        "An edit claims for you every function it changes that your intent doesn't claim yet (posted to the WAL as an "
+        "intent).",
+}
+RELEASE_ON_TEST_TEXT = ("Running tests (pytest, python -m unittest, go test, npm test, ...) first releases every claim you "
+                        "hold, so teammates waiting for that code can go ahead; {again}")
 # --shared-imports (user, 2026-12-09)
 IMPORTS_TEXT = ("Import statements are a target of their own, path::<imports> (path::<module> is then the rest of the code "
                 "outside functions and classes). Claim it like a function to add or change imports; it is shared: "
@@ -201,7 +224,8 @@ def _multi_schema(schema, task):
     return json.loads(multi_text(json.dumps(schema), task)) if "parts" in task else schema
 
 
-def wal_text(level, claim_ttl=CLAIM_TTL, grain="file", release=False, imports=False):
+def wal_text(level, claim_ttl=CLAIM_TTL, grain="file", release=False, imports=False, auto_claim=False,
+             release_on_test=False):
     if level not in RULES:
         raise ValueError(f"CooperBench teams have WAL levels {', '.join(RULES)}, not {level}")
     rules = RULES[level]
@@ -212,8 +236,15 @@ def wal_text(level, claim_ttl=CLAIM_TTL, grain="file", release=False, imports=Fa
     if level != "L1":
         rules += " A refused edit returns a message that says why; nothing is changed."
     text = {"function": WAL_TEXT_FN, "function-only": WAL_TEXT_FNX}.get(grain, WAL_TEXT)
+    if auto_claim:
+        for a, b in AUTO_CLAIM.items():
+            rules = rules.replace(a, b)
+        text = text.replace(BEFORE, BEFORE_AUTO)
+    again = ("an edit after that claims what it changes again." if auto_claim else
+             "to change that code again after testing, claim it again with wal_intend.")
     return text.format(ttl=claim_ttl, rules=rules) + (f"\n{IMPORTS_TEXT}" if imports else "") + \
-        (f"\n{RELEASE_TEXT}" if release else "")
+        (f"\n{RELEASE_TEXT}" if release else "") + \
+        (f"\n{RELEASE_ON_TEST_TEXT.format(again=again)}" if release_on_test else "")
 
 
 class FileAdapter:
@@ -270,9 +301,11 @@ def _schema(name, description, params, required):
 
 class Team:
     def __init__(self, task, make_agent, run_dir, level=None, claim_ttl=CLAIM_TTL, max_turns=100, sequential=False,
-                 reverse=False, latency=None, grain="file", release_tests=False, shared_imports=False):
+                 reverse=False, latency=None, grain="file", release_tests=False, shared_imports=False,
+                 claim_on_edit=False, release_on_test=False, short_log=False):
         self.t0 = wal2.now()
         self.release_tests, self.imports = release_tests, shared_imports
+        self.claim_on_edit, self.release_on_test, self.short_log = claim_on_edit, release_on_test, short_log
         # simulated clock: a wal_wait blocked on a teammate's claim wakes when the claim expires, not only at a
         # teammate's next action; only with a claim lifetime other than the default (2026-12-09), so runs with the
         # default keep their earlier behaviour (agents act every few seconds, so it seldom differed with 600 s)
@@ -319,6 +352,12 @@ class Team:
             raise ValueError("releasing before tests needs a WAL level that checks claims (L2-L6)")
         if self.imports and not self.fn:
             raise ValueError("shared imports go with function-level claims")
+        if (self.claim_on_edit or self.release_on_test) and (not level or level == "L1"):
+            raise ValueError("claiming on edit and releasing on tests need a WAL level that checks claims (L2-L6)")
+        if self.release_on_test and self.release_tests:
+            raise ValueError("--release-on-test releases claims itself: it replaces --release-before-tests")
+        if self.short_log and not level:
+            raise ValueError("--short-log needs a WAL level")
         adapter = RegionAdapter(self) if self.fn else FileAdapter()
         self.log = (wal2.Log(level, adapter, self.wal_path, self.lock, self.event, t0=self.t0, claim_ttl=claim_ttl)
                     if level else None)
@@ -329,8 +368,14 @@ class Team:
         if self.log and self.release_tests:  # a claim is also freed when its holder releases it
             adapter.conflict_hint = adapter.conflict_hint.replace("posts an intent without it or stops",
                                                                   "posts an intent without it, releases it or stops")
+        if self.log and self.release_on_test:  # or runs tests
+            adapter.conflict_hint = adapter.conflict_hint.replace("posts an intent without it or stops",
+                                                                  "posts an intent without it, runs tests or stops")
+        if self.log:
+            self.log.short, self.log.auto_claim = self.short_log, self.claim_on_edit
         channels = NO_CHANNELS if not level else NO_CHANNELS_WAL + "\n\n" + wal_text(
-            level, claim_ttl, self.grain, release=self.release_tests, imports=self.imports)
+            level, claim_ttl, self.grain, release=self.release_tests, imports=self.imports,
+            auto_claim=self.claim_on_edit, release_on_test=self.release_on_test)
         self.agents = {}
         for me in self.ids:
             tools = {"execute_bash": (lambda command, repo=None, me=me: self.bash(me, command, repo),
@@ -370,6 +415,18 @@ class Team:
     def bash(self, me, command, repo=None):
         if self.expired:
             return TIME_UP
+        note = ""
+        if self.release_on_test and self.log and is_test(command):
+            with self.lock:
+                self.log._expire()
+                held = list(self.log.claims.get(me, []))
+                if held:
+                    self.log.release(me, held, reason="tests")
+            if held:
+                self.event(me, "wal_autorelease", call=str(command)[:200], n=len(held))
+                note = (f"[WAL] Released your claims ({', '.join(c.target for c in held)}) before running tests"
+                        + ("; an edit claims what it changes again.\n" if self.claim_on_edit else
+                           "; claim them again with wal_intend to change that code.\n"))
         if self.release_tests and self.log and is_test(command):
             with self.lock:
                 self.log._expire()
@@ -379,7 +436,7 @@ class Team:
                 return (f"[WAL] Refused: you hold claims ({', '.join(held)}). Release them with wal_release before "
                         "running tests, so teammates waiting for that code can go ahead; claim again with wal_intend if "
                         "you need to change it after. Nothing was run.")
-        out = self.ws.bash(command, agent=me, **({"repo": repo} if self.multi else {}))
+        out = note + self.ws.bash(command, agent=me, **({"repo": repo} if self.multi else {}))
         self.event(me, "bash", command=str(command)[:300], discarded="[note] bash can't change" in out,
                    **({"repo": repo} if self.multi else {}))
         if self.log and "subscribed_catchup" in self.log.rules:
@@ -575,13 +632,21 @@ class Team:
         target, rel = self.ws._resolve(path)
         if target is None:
             return rel
-        ids, changed = (rel,), None
+        ids, changed, auto = (rel,), None, None
+        if self.log and not self.fn and self.claim_on_edit and "intent" in self.log.rules:
+            with self.lock:
+                self.log._expire()
+                if rel not in {c.target for c in self.log.claims.get(me, [])}:
+                    auto = [rel]
         if self.fn and self.log:
             with self.lock:
                 ids, uncovered = (self._edit_regions_strict if self.strict else self._edit_regions)(me, tool, rel, target,
                                                                                                     args)
                 changed = sorted(ids)
-                if uncovered and "intent" in self.log.rules:
+                if uncovered and "intent" in self.log.rules and self.claim_on_edit:
+                    auto = list(uncovered)
+                    self._refresh_whole(auto)
+                elif uncovered and "intent" in self.log.rules:
                     what = ", ".join(uncovered)
                     self.event(me, "wal_refused", rule="intent", at="write", call=f"{tool} {rel}", reason=what)
                     return (f"[WAL] Refused: {tool} {rel} changes {what}, which your current intent doesn't claim. "
@@ -603,7 +668,10 @@ class Team:
             return out
         with self.lock:
             try:
-                return self.log.commit(me, action, execute) if self.log else execute()
+                out = self.log.commit(me, action, execute, auto=auto) if self.log else execute()
+                if auto:
+                    self._follow(me, auto, "claimed")
+                return out
             except (wal2.Refused, EditFailed) as ex:
                 return str(ex)
 
@@ -857,7 +925,10 @@ class Team:
                 "bash_writes_discarded": sum(e["kind"] == "bash" and e["discarded"] for e in self.events),
                 **({"wal_release_calls": sum(e["kind"] == "wal_release" for e in self.events),
                     "wal_refused_release_before_test": sum(e["kind"] == "wal_refused" and e["rule"] == "release_before_test"
-                                                           for e in self.events)} if self.release_tests else {})}
+                                                           for e in self.events)} if self.release_tests else {}),
+                **({"wal_autoreleases": sum(e["kind"] == "wal_autorelease" for e in self.events),
+                    "wal_autoreleased_claims": sum(e["n"] for e in self.events if e["kind"] == "wal_autorelease")}
+                   if self.release_on_test else {})}
 
     def result(self, results):
         patch = ""
@@ -918,6 +989,7 @@ class Team:
 
 
 def run(task, make_agent, run_dir, level=None, claim_ttl=CLAIM_TTL, max_turns=100, sequential=False, reverse=False,
-        latency=None, grain="file", release_tests=False, shared_imports=False):
+        latency=None, grain="file", release_tests=False, shared_imports=False, claim_on_edit=False,
+        release_on_test=False, short_log=False):
     return Team(task, make_agent, run_dir, level, claim_ttl, max_turns, sequential, reverse, latency, grain,
-                release_tests, shared_imports).run()
+                release_tests, shared_imports, claim_on_edit, release_on_test, short_log).run()

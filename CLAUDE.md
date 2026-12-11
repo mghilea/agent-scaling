@@ -42,6 +42,10 @@ with edit tools bash is read-only and files change only through write_file/repla
 file-level claims (`wal_intend(plan, files)`). Claim options (user, 2026-12-09), each its own switch: `--claim-ttl S` (default
 600 s without an edit), `--release-before-tests` (a `wal_release` tool; test commands refused while the agent holds claims),
 `--shared-imports` (function locks: imports are `path::<imports>`, claimable by several agents at once).
+Fewer log tokens (user, 2026-12-11), each its own switch: `--claim-on-edit` (-coe: an edit claims what it changes, logged as an
+intent, unless a teammate holds it; wal_intend optional), `--release-on-test` (-rot: a test command releases the agent's claims,
+replacing `--release-before-tests`), `--short-log` (-slog: compact entries, an agent's releases in a row on one line). With all
+three on top of L6fnxrel (minus `--release-before-tests`) the arm is L6lean. Old entries stay in the context (prefix cache).
 The L6 arm from 2026-12-11 on (user): enforced function locks with all three options, `--wal-level L6 --lock-grain function-only
 --claim-ttl 60 --release-before-tests --shared-imports` (L6fnxrel in run names and tables, as in `scripts/cb_make_rel_suites.py`).
 Code defaults stay as they were, so earlier L6/L6fnx runs remain reproducible; new suites must pass these switches.

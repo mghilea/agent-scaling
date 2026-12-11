@@ -147,6 +147,8 @@ class Log:
         self.claims = {}               # agent -> open claims of its current intent
         self.done = {}                 # Action.key -> (agent, entry id) of writes that went through
         self._unmade = {}              # agent -> {Action.key: refused change it hasn't made since} (see commit)
+        self.short = False             # compact entry lines (cooperbench --short-log; set by the team)
+        self.auto_claim = False        # an edit claims what it changes (cooperbench --claim-on-edit; set by the team)
         self.finishing = False         # the task was marked complete while teammates held claims: no new intents,
                                        # and only writes an agent has claimed (set by the team, see appworld_team.py)
         self.path = Path(path)
@@ -181,12 +183,62 @@ class Log:
             shutil.copyfile(self.path, copy_to)
 
     # ---- what agents see -----------------------------------------------------------------------------------
+    @staticmethod
+    def _target(c):
+        """A claim as shown: CooperBench's repo.edit claims by their target alone in compact lines."""
+        return c["target"] if (c["app"], c["api"]) == ("repo", "edit") else f"{c['app']}.{c['api']} {c['target']}"
+
+    def _short(self, e):
+        if e["kind"] == "intent":
+            if e.get("auto") is not None:
+                return f"#{e['id']} {e['agent']} claimed {', '.join(e['auto'])} (by an edit)"
+            plan = e["plan"] if len(e["plan"]) <= 120 else e["plan"][:117] + "..."
+            claims = ", ".join(map(self._target, e["claims"])) or "nothing"
+            dropped = [r.removeprefix("repo.edit ") for r in e.get("released") or []]
+            return f"#{e['id']} {e['agent']} intent: {plan} | claims {claims}" + (
+                f" | dropped {', '.join(dropped)}" if dropped else "")
+        if e["kind"] == "change":
+            call = e["call"].split(" ", 1)[1] if e["call"].split(" ", 1)[0] in (
+                "replace_in_file", "write_file", "delete_file") and " " in e["call"] else e["call"]
+            return f"#{e['id']} {e['agent']} {call}" + ("" if e["result"] == "done" else f" -> {e['result']}")
+        return f"#{e['id']} {e['owner']} released {e['claim'].removeprefix('repo.edit ')} ({e['reason']})"
+
+    def lines(self, entries):
+        """Entries as the agents see them, one per line; compact lines (short) put an agent's releases for one reason
+        in a row on one line."""
+        if not self.short:
+            return "\n".join(map(self.line, entries))
+        out, run = [], []
+
+        def flush():
+            if run:
+                ids = [x["id"] for x in run]
+                span = f"#{ids[0]}" if len(ids) == 1 else (f"#{ids[0]}-{ids[-1]}" if ids[-1] - ids[0] == len(ids) - 1
+                                                          else ",".join(f"#{i}" for i in ids))
+                out.append(f"{span} {run[0]['owner']} released "
+                           f"{', '.join(x['claim'].removeprefix('repo.edit ') for x in run)} ({run[0]['reason']})")
+                run.clear()
+        for e in entries:
+            if e["kind"] == "release" and (not run or (run[0]["owner"], run[0]["reason"]) == (e["owner"], e["reason"])):
+                run.append(e)
+                continue
+            flush()
+            if e["kind"] == "release":
+                run.append(e)
+            else:
+                out.append(self._short(e))
+        flush()
+        return "\n".join(out)
+
     def line(self, e):
+        if self.short:
+            return self._short(e)
         if e["kind"] == "intent":
             claims = "; ".join(f"{c['app']}.{c['api']} {c['target']}" for c in e["claims"]) or "none"
             rel = (f" (replaces #{e['replaces']}; released: {'; '.join(e['released'])})" if e.get("released")
                    else f" (replaces #{e['replaces']})" if e.get("replaces") else "")
-            return f"#{e['id']} {e['agent']} INTENT: {e['plan']} | claims: {claims}{rel}"
+            how = " (claimed by an edit)" if e.get("auto") is not None else ""
+            return f"#{e['id']} {e['agent']} INTENT{how}: {e['plan']} | claims: {claims}{rel}"
         if e["kind"] == "change":
             under = f" (intent #{e['intent']})" if e.get("intent") else ""
             return f"#{e['id']} {e['agent']} CHANGE{under}: {e['call']} -> {e['result']}"
@@ -196,7 +248,7 @@ class Log:
         shown = self.shown.pop(me, ())
         unseen = [e for e in self.entries[self.seen[me]:] if e["id"] not in shown]
         self.seen[me] = len(self.entries)
-        return "\n".join(map(self.line, unseen)), len(unseen)
+        return self.lines(unseen), len(unseen)
 
     def _unseen_relevant(self, me, targets):
         """L3, L5: unread entries relevant to any of targets [(app, api, path, ids)], not shown to the agent yet."""
@@ -211,7 +263,7 @@ class Log:
     def _show(self, me, entries):
         self.shown.setdefault(me, set()).update(e["id"] for e in entries)
         n = len(entries)
-        return "\n".join(map(self.line, entries)), f"entr{'y' if n == 1 else 'ies'}", ("it" if n == 1 else "them")
+        return self.lines(entries), f"entr{'y' if n == 1 else 'ies'}", ("it" if n == 1 else "them")
 
     def _relevant(self, me, e, app, api, path, ids):
         """Whether an entry concerns the same record (ids under the same path) or, for a new item, the same API."""
@@ -237,7 +289,7 @@ class Log:
         self.seen[me] = len(self.entries)
         rel = [e for e in unseen if any(self._relevant(me, e, *t) for t in targets)]
         other = [e for e in unseen if e not in rel]
-        return "\n".join(map(self.line, rel)), "\n".join(map(self.line, other)), len(rel), len(other)
+        return self.lines(rel), self.lines(other), len(rel), len(other)
 
     @staticmethod
     def _news(text, n):
@@ -306,7 +358,7 @@ class Log:
         with self.lock:
             self._expire()
             if all in (True, "true", "True", 1):
-                text, n = "\n".join(map(self.line, self.entries)), len(self.entries)
+                text, n = self.lines(self.entries), len(self.entries)
                 self.seen[me] = len(self.entries)
                 self.shown.pop(me, None)
             else:
@@ -461,14 +513,14 @@ class Log:
         return None
 
     # ---- the gate ------------------------------------------------------------------------------------------
-    def commit(self, me, action, execute):
+    def commit(self, me, action, execute, auto=None):
         """Check the rules, then run execute() and log the change. The caller holds the lock. Raises Refused.
 
         A refused change is remembered as unmade until the agent makes a change to the same target (Action.key: the
         same record or file, or the same new item), so the team can remind an agent that stops with work it never
         redid (unmade())."""
         try:
-            out = self._commit(me, action, execute)
+            out = self._commit(me, action, execute, auto)
         except Refused as ex:
             if not action.exempt:
                 self._unmade.setdefault(me, {})[action.key] = {
@@ -481,7 +533,10 @@ class Log:
         """Changes this agent tried that were refused and that it hasn't made since, oldest first."""
         return sorted(self._unmade.get(me, {}).values(), key=lambda u: u["t"])
 
-    def _commit(self, me, action, execute):
+    def _commit(self, me, action, execute, auto=None):
+        """auto (cooperbench --claim-on-edit): the targets this edit changes that the agent hasn't claimed. Instead of
+        refusing the edit, they are claimed for it (an intent adding them, see _auto_intent) once the other rules pass,
+        unless a teammate holds one of them."""
         self._expire()
         claim = None
         if not action.exempt:
@@ -491,7 +546,7 @@ class Log:
                 self.event(me, "wal_refused", rule="finishing", call=action.call)
                 raise Refused("[WAL] Refused: a teammate has marked the task complete; only changes you had already "
                               "claimed are allowed now. Nothing was changed.")
-            if "intent" in self.rules and claim is None:
+            if "intent" in self.rules and claim is None and not auto:
                 rule = "intent"
                 self.event(me, "wal_refused", rule=rule, call=action.call)
                 need = (self.adapter.unclaimed(action) if hasattr(self.adapter, "unclaimed")
@@ -536,6 +591,18 @@ class Log:
                 if no:
                     self.event(me, "wal_delivered", at="write", n=no)
                     print(self._news(other, no).strip())  # shown in the agent's cell output
+            if auto:
+                parsed, error = self._parse_claims([{"app": action.app, "api": "edit", "target": t} for t in auto])
+                if error:
+                    raise Refused(error)
+                for c in parsed:
+                    hit = self._claim_conflict(me, c)
+                    if hit:
+                        self.event(me, "wal_refused", rule=hit[0], at="write", call=action.call, reason=hit[1])
+                        raise Refused(f"[WAL] Refused: {action.call} changes {c['target']}, which conflicts with "
+                                      f"{hit[1]}. Nothing was changed. {self.conflict_hint}")
+                self._auto_intent(me, parsed)
+                claim = next((c for c in self.claims.get(me, []) if self._matches(c, action)), None)
             hit = self._conflicting_claim(me, action, claim) if "no_conflict" in self.rules else None
             prior = self.done.get(action.key) if "no_redo" in self.rules else None
             if hit or (prior and prior[0] != me):
@@ -562,6 +629,24 @@ class Log:
             if not claim.ids:
                 self.claims[me].remove(claim)
         return out
+
+    def _auto_intent(self, me, parsed):
+        """--claim-on-edit: an intent that keeps the agent's plan and open claims and adds parsed (the caller holds the
+        lock and has checked conflicts). Logged like any intent, with the added targets as auto."""
+        old = self.claims.get(me, [])
+        prev = self.intent.get(me)
+        plan = self.entries[prev - 1]["plan"] if prev else "(claimed by an edit)"
+        have = {c.target for c in old}
+        add = [c for c in parsed if c["target"] not in have]
+        claims = [{"app": c.app, "api": c.api, "target": c.target, "ids": sorted(c.ids)} for c in old] + add
+        e = self._append(me, "intent", plan=plan, claims=claims, replaces=prev, released=[],
+                         auto=[c["target"] for c in add])
+        self.intent[me] = e["id"]
+        t = now()
+        for c in old:
+            c.intent = e["id"]
+        self.claims[me] = old + [Claim(c["app"], c["api"], c["target"], set(c["ids"]), e["id"], me, t) for c in add]
+        self.event(me, "wal_autoclaim", id=e["id"], claims=add)
 
     # ---- tools and numbers ---------------------------------------------------------------------------------
     def tools(self, me, schema):
@@ -594,7 +679,9 @@ class Log:
                                                             "relevant_catchup", "relevant_read", "no_conflict", "no_redo",
                                                             "finishing", "subscribed_catchup")},
                 "wal_delivered": kinds["wal_delivered"],
-                **{f"wal_released_{r}": releases[r] for r in ("stopped", "expired", "completed", "abandoned", "released")}}
+                **{f"wal_released_{r}": releases[r] for r in ("stopped", "expired", "completed", "abandoned", "released",
+                                                              "tests")},
+                **({"wal_autoclaims": kinds["wal_autoclaim"]} if self.auto_claim else {})}
 
 
 def team_concurrency(events, logged, accepted):
