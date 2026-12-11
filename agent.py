@@ -519,6 +519,10 @@ def main():
     ap.add_argument("--edit-tools", action="store_true",
                     help="cooperbench, single agent: bash is read-only and files change only through write_file, "
                          "replace_in_file and delete_file, as in the teams (which always have them)")
+    ap.add_argument("--sequential-features", action="store_true",
+                    help="cooperbench, single agent (user, 2026-12-11): the features one at a time in one conversation "
+                         "instead of all at once; the next arrives when the agent replies without a tool call or has used "
+                         "its share of --max-turns (split evenly among the features). Run names: -seq")
     ap.add_argument("--dataset", default="dev", choices=["train", "dev", "test_normal", "test_challenge"],
                     help="appworld: which split")
     ap.add_argument("--tasks", default=str(ROOT / "tasks.jsonl"))
@@ -687,6 +691,8 @@ def main():
         sys.exit("--context-total is for --benchmark cooperbench (its teams split it among their agents)")
     if args.edit_tools and not cb:
         sys.exit("--edit-tools is for --benchmark cooperbench")
+    if args.sequential_features and (not cb or multi or (args.model or "").startswith("claude-")):
+        sys.exit("--sequential-features is for the single agent on --benchmark cooperbench (local model)")
     args.claim_ttl = args.claim_ttl or (600 if cb else 90)
     if args.wal and not (wb and multi):
         sys.exit("--wal needs --benchmark workbench and a multi-agent topology")
@@ -744,6 +750,7 @@ def main():
     topo_name += ("-rel" if args.release_before_tests else "") + ("-imp" if args.shared_imports else "")
     topo_name += "-cfirst" if aw and driven and args.team_complete == "first" else ""
     kind = "ask" if args.ask else ("sas" if not multi else topo_name) + ("-et" if cb and not multi and args.edit_tools else "") + \
+        ("-seq" if args.sequential_features else "") + \
         ("-rc" if args.repair_calls else "") + (f"-ctx{args.context_total // 1024}k" if args.context_total else "") + \
         (f"-cpa{args.context_per_agent // 1024}k" if args.context_per_agent else "") + \
         ("-sim" if args.sim_clock else "") + \
@@ -820,7 +827,7 @@ def main():
                 session = cb.EditSession(t) if args.edit_tools else cb.Session(t)
                 agent = make_agent(tools=session.tools, system_prompt=session.system_prompt if args.edit_tools else cb.SYSTEM_PROMPT)
                 work_start = time.time()
-                r = agent.run(session.task_prompt())
+                r = cb.run_sequential(agent, t, args.max_turns) if args.sequential_features else agent.run(session.task_prompt())
                 r["work_seconds"] = round(time.time() - work_start, 1)  # the agent's time alone (as a team's team_seconds)
             elif aw:
                 session = aw.Session(t["id"], experiment_name=run_dir.name)
@@ -909,6 +916,8 @@ def main():
                # in a round; single agent: --max-turns), and agent-driven pauses at 12 calls
                "out_of_calls": r.get("out_of_calls", int(r["stop"] == "max_turns")),
                **({"paused": r["paused"]} if "paused" in r else {}),
+               # --sequential-features: each feature's model calls and how its part ended (final or max_turns)
+               **{k: r[k] for k in ("feature_calls", "feature_stops") if k in r},
                **{k: r[k] for k in ("dollars", "cache_read_tokens", "cache_write_tokens", "fallbacks", "refusals") if k in r},
                **{k: r[k] for k in ("max_prompt_tokens", "context_drops")
                   if (args.context_total or args.context_per_agent) and k in r},

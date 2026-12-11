@@ -52,17 +52,20 @@ TAGS = (sys.argv[sys.argv.index("--tags") + 1].split(",") if "--tags" in sys.arg
 SUBSETS = (sys.argv[sys.argv.index("--subsets") + 1].split(",") if "--subsets" in sys.argv else ["big4", "big8"] if SCALE
            else ["cpl_medium", "cpl4_medium", "cpl6_medium"] if CPLU else ["cpl_heavy", "cpl_medium", "cpl_sep"] if CPL
            else ["flash"] if OWN else ["flash", "flash3"])
-SETUPS = {"single": "sas-et-rc", "L0": "agent-driven-none-rc", **{f"L{i}": f"agent-driven-none-L{i}-rc" for i in range(1, 8)}}
+# single-seq (user, 2026-12-11): the single agent given the features one at a time (--sequential-features)
+SETUPS = {"single": "sas-et-rc", "single-seq": "sas-et-seq-rc", "L0": "agent-driven-none-rc",
+          **{f"L{i}": f"agent-driven-none-L{i}-rc" for i in range(1, 8)}}
 if OWN:
     SETUPS = {**{k: SETUPS[k] for k in ("single", "L6", "L7")}, "L6fn": "agent-driven-none-L6-fn-rc"}
 if SCALE:
-    SETUPS = {"single": "sas-et-rc", "L0": "agent-driven-none-rc", "L6": "agent-driven-none-L6-rc",
+    SETUPS = {"single": "sas-et-rc", "single-seq": "sas-et-seq-rc", "L0": "agent-driven-none-rc", "L6": "agent-driven-none-L6-rc",
               "L6fn": "agent-driven-none-L6-fn-rc", "L6s": "agent-driven-none-L6s-rc", "L7": "agent-driven-none-L7-rc"}
 if CPL:
-    SETUPS = {"single": "sas-et-rc", "L0": "agent-driven-none-rc", "L1": "agent-driven-none-L1-rc",
+    SETUPS = {"single": "sas-et-rc", "single-seq": "sas-et-seq-rc", "L0": "agent-driven-none-rc", "L1": "agent-driven-none-L1-rc",
               "L6": "agent-driven-none-L6-rc", "L6fnx": "agent-driven-none-L6-fnx-rc", "L7": "agent-driven-none-L7-rc"}
-    if not CPLU:  # shorter claims (user, 2026-12-09; suites/cb-rel): 60 s claim lifetime, release before tests, shared imports
-        SETUPS.update({"L6rel": "agent-driven-none-L6-ttl60-rel-rc", "L6fnxrel": "agent-driven-none-L6-fnx-ttl60-rel-imp-rc"})
+    # shorter claims (user, 2026-12-09; suites/cb-rel, and for the 2/4/6 sizes suites/cb-cplu2): 60 s claim lifetime,
+    # release before tests, shared imports (setups without runs are skipped)
+    SETUPS.update({"L6rel": "agent-driven-none-L6-ttl60-rel-rc", "L6fnxrel": "agent-driven-none-L6-fnx-ttl60-rel-imp-rc"})
 if CTX:
     SETUPS = {k: v + ("-cpa128k" if SCALE or CPLU else "-ctx128k") for k, v in SETUPS.items()}
 # --sim: the concurrent teams ran on the simulated clock (runs sc01-sc05 on sep/coup, 2026-12-02): their kinds end in
@@ -197,7 +200,8 @@ PAIRS = [("L0", "single"), ("L6", "single"), ("L5", "single"), ("L1", "L0"), ("L
          ("L6s", "L6"), ("L6s", "single"), ("L6s", "L0"), ("L6fnx", "L6"), ("L6fnx", "single"), ("L6fnx", "L7"),
          ("L6", "L1"), ("L1", "single"), ("L1", "L7"),
          ("L6rel", "L6"), ("L6fnxrel", "L6fnx"), ("L6fnxrel", "L6rel"), ("L6rel", "L1"), ("L6fnxrel", "L1"), ("L6rel", "single"),
-         ("L6fnxrel", "single"), ("L6fnxrel", "L7")]
+         ("L6fnxrel", "single"), ("L6fnxrel", "L7"),
+         ("single-seq", "single"), ("L6", "single-seq"), ("L6fnx", "single-seq"), ("L6fnxrel", "single-seq"), ("L7", "single-seq")]
 paired = {}
 for (subset, name), tasks in by_task.items():
     out[f"{subset} {name}"]["solved_ci"] = [round(v, 3) for v in boot(st.mean(v) for v in tasks.values())[1:]]

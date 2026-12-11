@@ -1,0 +1,3 @@
+--benchmark cooperbench --subset cpl6_medium --context-per-agent 131072 --repair-calls --edit-tools --sequential-features --max-turns 600 --offset 0 --limit 6 --tag cu05
+--benchmark cooperbench --subset cpl6_medium --context-per-agent 131072 --repair-calls --edit-tools --sequential-features --max-turns 600 --offset 6 --limit 6 --tag cu05
+--benchmark cooperbench --subset cpl6_medium --context-per-agent 131072 --repair-calls --edit-tools --sequential-features --max-turns 600 --offset 12 --limit 6 --tag cu05

@@ -45,6 +45,8 @@ file-level claims (`wal_intend(plan, files)`). Claim options (user, 2026-12-09),
 The L6 arm from 2026-12-11 on (user): enforced function locks with all three options, `--wal-level L6 --lock-grain function-only
 --claim-ttl 60 --release-before-tests --shared-imports` (L6fnxrel in run names and tables, as in `scripts/cb_make_rel_suites.py`).
 Code defaults stay as they were, so earlier L6/L6fnx runs remain reproducible; new suites must pass these switches.
+`--sequential-features` (user, 2026-12-11; single-seq in tables, -seq in run names): the single agent gets the features one at a
+time in one conversation, each with an equal share of `--max-turns`, instead of all at once.
 
 ## Cluster: Princeton CS Neuronic (Slurm)
 - Nodes: 8x NVIDIA L40 (46 GB each, PCIe, no NVLink), 512 GB RAM, 3.5 TB local SSD at `/scratch`,
