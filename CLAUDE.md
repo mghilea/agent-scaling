@@ -42,6 +42,9 @@ with edit tools bash is read-only and files change only through write_file/repla
 file-level claims (`wal_intend(plan, files)`). Claim options (user, 2026-12-09), each its own switch: `--claim-ttl S` (default
 600 s without an edit), `--release-before-tests` (a `wal_release` tool; test commands refused while the agent holds claims),
 `--shared-imports` (function locks: imports are `path::<imports>`, claimable by several agents at once).
+The L6 arm from 2026-12-11 on (user): enforced function locks with all three options, `--wal-level L6 --lock-grain function-only
+--claim-ttl 60 --release-before-tests --shared-imports` (L6fnxrel in run names and tables, as in `scripts/cb_make_rel_suites.py`).
+Code defaults stay as they were, so earlier L6/L6fnx runs remain reproducible; new suites must pass these switches.
 
 ## Cluster: Princeton CS Neuronic (Slurm)
 - Nodes: 8x NVIDIA L40 (46 GB each, PCIe, no NVLink), 512 GB RAM, 3.5 TB local SSD at `/scratch`,
