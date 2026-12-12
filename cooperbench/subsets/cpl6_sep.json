@@ -1,0 +1,617 @@
+{
+ "description": "Separable, 6 features: from 6 different codebases, each in its own repository side by side, matched to cpl6_medium (scripts/cb_make_load_groups.py). Feature ids only.",
+ "multi": [
+  {
+   "parts": [
+    {
+     "repo": "dottxt_ai_outlines_task",
+     "task_id": 1706,
+     "feature": 2
+    },
+    {
+     "repo": "pallets_click_task",
+     "task_id": 2956,
+     "feature": 5
+    },
+    {
+     "repo": "react_hook_form_task",
+     "task_id": 153,
+     "feature": 4
+    },
+    {
+     "repo": "typst_task",
+     "task_id": 6554,
+     "feature": 10
+    },
+    {
+     "repo": "openai_tiktoken_task",
+     "task_id": 0,
+     "feature": 7
+    },
+    {
+     "repo": "pallets_jinja_task",
+     "task_id": 1621,
+     "feature": 4
+    }
+   ]
+  },
+  {
+   "parts": [
+    {
+     "repo": "dottxt_ai_outlines_task",
+     "task_id": 1706,
+     "feature": 1
+    },
+    {
+     "repo": "samuelcolvin_dirty_equals_task",
+     "task_id": 43,
+     "feature": 2
+    },
+    {
+     "repo": "go_chi_task",
+     "task_id": 26,
+     "feature": 1
+    },
+    {
+     "repo": "dspy_task",
+     "task_id": 8394,
+     "feature": 5
+    },
+    {
+     "repo": "typst_task",
+     "task_id": 6554,
+     "feature": 5
+    },
+    {
+     "repo": "react_hook_form_task",
+     "task_id": 153,
+     "feature": 1
+    }
+   ]
+  },
+  {
+   "parts": [
+    {
+     "repo": "dottxt_ai_outlines_task",
+     "task_id": 1706,
+     "feature": 1
+    },
+    {
+     "repo": "pallets_jinja_task",
+     "task_id": 1559,
+     "feature": 6
+    },
+    {
+     "repo": "pallets_click_task",
+     "task_id": 2956,
+     "feature": 2
+    },
+    {
+     "repo": "samuelcolvin_dirty_equals_task",
+     "task_id": 43,
+     "feature": 7
+    },
+    {
+     "repo": "openai_tiktoken_task",
+     "task_id": 0,
+     "feature": 2
+    },
+    {
+     "repo": "go_chi_task",
+     "task_id": 26,
+     "feature": 3
+    }
+   ]
+  },
+  {
+   "parts": [
+    {
+     "repo": "dottxt_ai_outlines_task",
+     "task_id": 1706,
+     "feature": 1
+    },
+    {
+     "repo": "dspy_task",
+     "task_id": 8587,
+     "feature": 3
+    },
+    {
+     "repo": "pallets_jinja_task",
+     "task_id": 1465,
+     "feature": 8
+    },
+    {
+     "repo": "react_hook_form_task",
+     "task_id": 153,
+     "feature": 2
+    },
+    {
+     "repo": "pallets_click_task",
+     "task_id": 2800,
+     "feature": 5
+    },
+    {
+     "repo": "openai_tiktoken_task",
+     "task_id": 0,
+     "feature": 10
+    }
+   ]
+  },
+  {
+   "parts": [
+    {
+     "repo": "dottxt_ai_outlines_task",
+     "task_id": 1706,
+     "feature": 2
+    },
+    {
+     "repo": "samuelcolvin_dirty_equals_task",
+     "task_id": 43,
+     "feature": 8
+    },
+    {
+     "repo": "typst_task",
+     "task_id": 6554,
+     "feature": 6
+    },
+    {
+     "repo": "go_chi_task",
+     "task_id": 27,
+     "feature": 1
+    },
+    {
+     "repo": "dspy_task",
+     "task_id": 8394,
+     "feature": 3
+    },
+    {
+     "repo": "pallets_jinja_task",
+     "task_id": 1621,
+     "feature": 6
+    }
+   ]
+  },
+  {
+   "parts": [
+    {
+     "repo": "dottxt_ai_outlines_task",
+     "task_id": 1706,
+     "feature": 1
+    },
+    {
+     "repo": "pallets_click_task",
+     "task_id": 2800,
+     "feature": 7
+    },
+    {
+     "repo": "react_hook_form_task",
+     "task_id": 153,
+     "feature": 6
+    },
+    {
+     "repo": "openai_tiktoken_task",
+     "task_id": 0,
+     "feature": 3
+    },
+    {
+     "repo": "samuelcolvin_dirty_equals_task",
+     "task_id": 43,
+     "feature": 1
+    },
+    {
+     "repo": "typst_task",
+     "task_id": 6554,
+     "feature": 8
+    }
+   ]
+  },
+  {
+   "parts": [
+    {
+     "repo": "dottxt_ai_outlines_task",
+     "task_id": 1706,
+     "feature": 2
+    },
+    {
+     "repo": "go_chi_task",
+     "task_id": 56,
+     "feature": 1
+    },
+    {
+     "repo": "dspy_task",
+     "task_id": 8394,
+     "feature": 4
+    },
+    {
+     "repo": "pallets_jinja_task",
+     "task_id": 1559,
+     "feature": 2
+    },
+    {
+     "repo": "pallets_click_task",
+     "task_id": 2068,
+     "feature": 12
+    },
+    {
+     "repo": "react_hook_form_task",
+     "task_id": 153,
+     "feature": 3
+    }
+   ]
+  },
+  {
+   "parts": [
+    {
+     "repo": "dottxt_ai_outlines_task",
+     "task_id": 1706,
+     "feature": 1
+    },
+    {
+     "repo": "openai_tiktoken_task",
+     "task_id": 0,
+     "feature": 1
+    },
+    {
+     "repo": "samuelcolvin_dirty_equals_task",
+     "task_id": 43,
+     "feature": 3
+    },
+    {
+     "repo": "typst_task",
+     "task_id": 6554,
+     "feature": 1
+    },
+    {
+     "repo": "go_chi_task",
+     "task_id": 27,
+     "feature": 3
+    },
+    {
+     "repo": "dspy_task",
+     "task_id": 8587,
+     "feature": 5
+    }
+   ]
+  },
+  {
+   "parts": [
+    {
+     "repo": "dottxt_ai_outlines_task",
+     "task_id": 1706,
+     "feature": 1
+    },
+    {
+     "repo": "pallets_click_task",
+     "task_id": 2068,
+     "feature": 9
+    },
+    {
+     "repo": "pallets_jinja_task",
+     "task_id": 1621,
+     "feature": 10
+    },
+    {
+     "repo": "openai_tiktoken_task",
+     "task_id": 0,
+     "feature": 6
+    },
+    {
+     "repo": "samuelcolvin_dirty_equals_task",
+     "task_id": 43,
+     "feature": 4
+    },
+    {
+     "repo": "react_hook_form_task",
+     "task_id": 153,
+     "feature": 5
+    }
+   ]
+  },
+  {
+   "parts": [
+    {
+     "repo": "dottxt_ai_outlines_task",
+     "task_id": 1706,
+     "feature": 1
+    },
+    {
+     "repo": "typst_task",
+     "task_id": 6554,
+     "feature": 2
+    },
+    {
+     "repo": "go_chi_task",
+     "task_id": 56,
+     "feature": 5
+    },
+    {
+     "repo": "dspy_task",
+     "task_id": 8587,
+     "feature": 6
+    },
+    {
+     "repo": "pallets_click_task",
+     "task_id": 2956,
+     "feature": 4
+    },
+    {
+     "repo": "pallets_jinja_task",
+     "task_id": 1621,
+     "feature": 7
+    }
+   ]
+  },
+  {
+   "parts": [
+    {
+     "repo": "pallets_click_task",
+     "task_id": 2800,
+     "feature": 1
+    },
+    {
+     "repo": "openai_tiktoken_task",
+     "task_id": 0,
+     "feature": 4
+    },
+    {
+     "repo": "samuelcolvin_dirty_equals_task",
+     "task_id": 43,
+     "feature": 6
+    },
+    {
+     "repo": "typst_task",
+     "task_id": 6554,
+     "feature": 3
+    },
+    {
+     "repo": "go_chi_task",
+     "task_id": 26,
+     "feature": 2
+    },
+    {
+     "repo": "react_hook_form_task",
+     "task_id": 85,
+     "feature": 1
+    }
+   ]
+  },
+  {
+   "parts": [
+    {
+     "repo": "pallets_click_task",
+     "task_id": 2800,
+     "feature": 1
+    },
+    {
+     "repo": "dspy_task",
+     "task_id": 8587,
+     "feature": 4
+    },
+    {
+     "repo": "pallets_jinja_task",
+     "task_id": 1465,
+     "feature": 2
+    },
+    {
+     "repo": "openai_tiktoken_task",
+     "task_id": 0,
+     "feature": 9
+    },
+    {
+     "repo": "typst_task",
+     "task_id": 6554,
+     "feature": 7
+    },
+    {
+     "repo": "go_chi_task",
+     "task_id": 27,
+     "feature": 2
+    }
+   ]
+  },
+  {
+   "parts": [
+    {
+     "repo": "pallets_click_task",
+     "task_id": 2800,
+     "feature": 2
+    },
+    {
+     "repo": "samuelcolvin_dirty_equals_task",
+     "task_id": 43,
+     "feature": 5
+    },
+    {
+     "repo": "react_hook_form_task",
+     "task_id": 85,
+     "feature": 4
+    },
+    {
+     "repo": "dspy_task",
+     "task_id": 8394,
+     "feature": 2
+    },
+    {
+     "repo": "pallets_jinja_task",
+     "task_id": 1621,
+     "feature": 9
+    },
+    {
+     "repo": "openai_tiktoken_task",
+     "task_id": 0,
+     "feature": 5
+    }
+   ]
+  },
+  {
+   "parts": [
+    {
+     "repo": "pallets_click_task",
+     "task_id": 2800,
+     "feature": 1
+    },
+    {
+     "repo": "go_chi_task",
+     "task_id": 56,
+     "feature": 2
+    },
+    {
+     "repo": "react_hook_form_task",
+     "task_id": 85,
+     "feature": 5
+    },
+    {
+     "repo": "typst_task",
+     "task_id": 6554,
+     "feature": 4
+    },
+    {
+     "repo": "samuelcolvin_dirty_equals_task",
+     "task_id": 43,
+     "feature": 9
+    },
+    {
+     "repo": "dspy_task",
+     "task_id": 8394,
+     "feature": 1
+    }
+   ]
+  },
+  {
+   "parts": [
+    {
+     "repo": "pallets_click_task",
+     "task_id": 2800,
+     "feature": 1
+    },
+    {
+     "repo": "pallets_jinja_task",
+     "task_id": 1465,
+     "feature": 6
+    },
+    {
+     "repo": "openai_tiktoken_task",
+     "task_id": 0,
+     "feature": 8
+    },
+    {
+     "repo": "go_chi_task",
+     "task_id": 26,
+     "feature": 4
+    },
+    {
+     "repo": "typst_task",
+     "task_id": 6554,
+     "feature": 9
+    },
+    {
+     "repo": "react_hook_form_task",
+     "task_id": 85,
+     "feature": 3
+    }
+   ]
+  },
+  {
+   "parts": [
+    {
+     "repo": "pallets_click_task",
+     "task_id": 2800,
+     "feature": 1
+    },
+    {
+     "repo": "dspy_task",
+     "task_id": 8587,
+     "feature": 2
+    },
+    {
+     "repo": "samuelcolvin_dirty_equals_task",
+     "task_id": 43,
+     "feature": 2
+    },
+    {
+     "repo": "dottxt_ai_outlines_task",
+     "task_id": 1706,
+     "feature": 6
+    },
+    {
+     "repo": "pallets_jinja_task",
+     "task_id": 1559,
+     "feature": 10
+    },
+    {
+     "repo": "go_chi_task",
+     "task_id": 56,
+     "feature": 4
+    }
+   ]
+  },
+  {
+   "parts": [
+    {
+     "repo": "pallets_click_task",
+     "task_id": 2800,
+     "feature": 1
+    },
+    {
+     "repo": "react_hook_form_task",
+     "task_id": 85,
+     "feature": 2
+    },
+    {
+     "repo": "typst_task",
+     "task_id": 6554,
+     "feature": 10
+    },
+    {
+     "repo": "openai_tiktoken_task",
+     "task_id": 0,
+     "feature": 7
+    },
+    {
+     "repo": "samuelcolvin_dirty_equals_task",
+     "task_id": 43,
+     "feature": 7
+    },
+    {
+     "repo": "dspy_task",
+     "task_id": 8394,
+     "feature": 5
+    }
+   ]
+  },
+  {
+   "parts": [
+    {
+     "repo": "react_hook_form_task",
+     "task_id": 153,
+     "feature": 1
+    },
+    {
+     "repo": "dottxt_ai_outlines_task",
+     "task_id": 1706,
+     "feature": 8
+    },
+    {
+     "repo": "pallets_jinja_task",
+     "task_id": 1621,
+     "feature": 8
+    },
+    {
+     "repo": "go_chi_task",
+     "task_id": 56,
+     "feature": 3
+    },
+    {
+     "repo": "typst_task",
+     "task_id": 6554,
+     "feature": 5
+    },
+    {
+     "repo": "openai_tiktoken_task",
+     "task_id": 0,
+     "feature": 2
+    }
+   ]
+  }
+ ]
+}

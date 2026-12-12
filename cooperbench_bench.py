@@ -549,10 +549,10 @@ class EditSession:
 
 # ---- the single agent given the features one at a time (agent.py --sequential-features; user, 2026-12-11) ----------
 
-SEQ_FIRST = ("You will implement {n} features in this repository, one at a time; this is feature 1 of {n}. When it is "
+SEQ_FIRST = ("You will implement {n} features in {where}, one at a time; this is feature 1 of {n}. When it is "
              "done, reply with a short summary of what you changed, without calling a tool, and you will get the next "
              "one.\n\n{text}")
-SEQ_NEXT = ("Here is feature {k} of {n}. Your changes for the earlier features stay in the repository: keep them working. "
+SEQ_NEXT = ("Here is feature {k} of {n}. Your changes for the earlier features stay in {the}: keep them working. "
             "When this one is done, reply with a short summary of what you changed, without calling a tool{more}.\n\n{text}")
 
 
@@ -564,13 +564,15 @@ def run_sequential(agent, task, max_turns):
     calls and how its part ended (feature_calls, feature_stops) and out_of_calls = the features that ran out."""
     n = len(task["features"])
     share = max(1, max_turns // n)
+    multi = "parts" in task   # a task of several codebases (the separable sets): its repositories
+    where, the = ("these repositories", "the repositories") if multi else ("this repository", "the repository")
     calls, stops, r = [], [], None
     for i in range(n):
         before = agent.stats["turns"]
         agent.max_turns = share
         text = feature_text(task, i)
-        r = (agent.run(SEQ_FIRST.format(n=n, text=text)) if i == 0 else
-             agent.send(SEQ_NEXT.format(k=i + 1, n=n, text=text, more=", and you will get the next one" if i < n - 1 else "")))
+        r = (agent.run(SEQ_FIRST.format(n=n, text=text, where=where)) if i == 0 else
+             agent.send(SEQ_NEXT.format(k=i + 1, n=n, text=text, the=the, more=", and you will get the next one" if i < n - 1 else "")))
         calls.append(agent.stats["turns"] - before)
         stops.append(r["stop"])
     agent.max_turns = max_turns

@@ -1,0 +1,269 @@
+{
+ "description": "Heavy coupling, 4 features: every pair the same files and a function in common, matched to cpl4_medium (scripts/cb_make_load_groups.py). Feature ids only.",
+ "tasks": [
+  {
+   "repo": "dottxt_ai_outlines_task",
+   "task_id": 1655,
+   "groups": [
+    [
+     2,
+     4,
+     7,
+     9
+    ],
+    [
+     5,
+     6,
+     8,
+     10
+    ]
+   ]
+  },
+  {
+   "repo": "dottxt_ai_outlines_task",
+   "task_id": 1706,
+   "groups": [
+    [
+     2,
+     4,
+     6,
+     8
+    ],
+    [
+     1,
+     3,
+     4,
+     7
+    ],
+    [
+     1,
+     6,
+     7,
+     8
+    ],
+    [
+     1,
+     2,
+     3,
+     7
+    ]
+   ]
+  },
+  {
+   "repo": "dspy_task",
+   "task_id": 8587,
+   "groups": [
+    [
+     3,
+     4,
+     5,
+     6
+    ]
+   ]
+  },
+  {
+   "repo": "openai_tiktoken_task",
+   "task_id": 0,
+   "groups": [
+    [
+     2,
+     5,
+     7,
+     10
+    ],
+    [
+     1,
+     3,
+     4,
+     6
+    ]
+   ]
+  },
+  {
+   "repo": "pallets_click_task",
+   "task_id": 2068,
+   "groups": [
+    [
+     1,
+     7,
+     9,
+     12
+    ],
+    [
+     3,
+     5,
+     6,
+     8
+    ]
+   ]
+  },
+  {
+   "repo": "pallets_click_task",
+   "task_id": 2800,
+   "groups": [
+    [
+     2,
+     4,
+     5,
+     6
+    ]
+   ]
+  },
+  {
+   "repo": "pallets_click_task",
+   "task_id": 2956,
+   "groups": [
+    [
+     2,
+     3,
+     4,
+     5
+    ],
+    [
+     1,
+     3,
+     6,
+     7
+    ]
+   ]
+  },
+  {
+   "repo": "pallets_jinja_task",
+   "task_id": 1465,
+   "groups": [
+    [
+     1,
+     4,
+     6,
+     7
+    ],
+    [
+     2,
+     5,
+     9,
+     10
+    ]
+   ]
+  },
+  {
+   "repo": "pallets_jinja_task",
+   "task_id": 1559,
+   "groups": [
+    [
+     2,
+     4,
+     5,
+     6
+    ],
+    [
+     3,
+     6,
+     7,
+     10
+    ]
+   ]
+  },
+  {
+   "repo": "pallets_jinja_task",
+   "task_id": 1621,
+   "groups": [
+    [
+     6,
+     7,
+     8,
+     9
+    ],
+    [
+     1,
+     4,
+     5,
+     10
+    ]
+   ]
+  },
+  {
+   "repo": "react_hook_form_task",
+   "task_id": 85,
+   "groups": [
+    [
+     1,
+     2,
+     3,
+     4
+    ]
+   ]
+  },
+  {
+   "repo": "react_hook_form_task",
+   "task_id": 153,
+   "groups": [
+    [
+     2,
+     4,
+     5,
+     6
+    ],
+    [
+     2,
+     3,
+     5,
+     6
+    ],
+    [
+     2,
+     3,
+     4,
+     5
+    ],
+    [
+     2,
+     3,
+     4,
+     6
+    ],
+    [
+     3,
+     4,
+     5,
+     6
+    ]
+   ]
+  },
+  {
+   "repo": "samuelcolvin_dirty_equals_task",
+   "task_id": 43,
+   "groups": [
+    [
+     5,
+     6,
+     8,
+     9
+    ],
+    [
+     1,
+     3,
+     4,
+     7
+    ]
+   ]
+  },
+  {
+   "repo": "typst_task",
+   "task_id": 6554,
+   "groups": [
+    [
+     2,
+     3,
+     7,
+     8
+    ],
+    [
+     4,
+     5,
+     9,
+     10
+    ]
+   ]
+  }
+ ]
+}

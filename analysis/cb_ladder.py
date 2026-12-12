@@ -43,13 +43,19 @@ SCALE = "--scale" in sys.argv
 # --cplu: the medium level with an unequal budget, teams of 2, 4 and 6 (cpl_medium, cpl4_medium, cpl6_medium; runs
 # cu01-cu05, user 2026-12-08): the same setups, but a 131k window and 100 calls per agent (-cpa128k; single: 100 calls per feature)
 CPLU = "--cplu" in sys.argv
+# --load: the load experiment (user, 2026-12-12; runs ld01-ld05): heavy, medium and separable at team sizes 2, 4 and 6
+# (cpl_*, cpl4_*, cpl6_*), cplu's budget; single, single-seq, L0, L6 = L6lean (function locks, 60 s claims, shared
+# imports, claim on edit, release on test, short log), L7 = the same taking turns
+LOAD = "--load" in sys.argv
 CPL = "--cpl" in sys.argv or CPLU
-OWN = "--own" in sys.argv or SCALE or CPL   # implies the context columns: those runs also split 131,072 tokens among a team's agents
+OWN = "--own" in sys.argv or SCALE or CPL or LOAD   # implies the context columns: those runs also split 131,072 tokens among a team's agents
 CTX = "--ctx" in sys.argv or OWN
 TAGS = (sys.argv[sys.argv.index("--tags") + 1].split(",") if "--tags" in sys.argv else
+        [f"ld{i:02d}" for i in range(1, 6)] if LOAD else
         [f"sx{i:02d}" for i in range(1, 6)] if SCALE else [f"cu{i:02d}" for i in range(1, 6)] if CPLU else [f"cp{i:02d}" for i in range(1, 6)] if CPL else [f"ow{i:02d}" for i in range(1, 6)] if OWN else [f"cx{i:02d}" for i in range(1, 11)] if CTX else ["fl01", "fl02"])
 # the 4/6/8-agent scaling runs: python analysis/cb_ladder.py --subsets big4,big6,big8 --tags bg01,bg02
-SUBSETS = (sys.argv[sys.argv.index("--subsets") + 1].split(",") if "--subsets" in sys.argv else ["big4", "big8"] if SCALE
+SUBSETS = (sys.argv[sys.argv.index("--subsets") + 1].split(",") if "--subsets" in sys.argv else
+           [f"cpl{n}_{load}" for n in ("", "4", "6") for load in ("heavy", "medium", "sep")] if LOAD else ["big4", "big8"] if SCALE
            else ["cpl_medium", "cpl4_medium", "cpl6_medium"] if CPLU else ["cpl_heavy", "cpl_medium", "cpl_sep"] if CPL
            else ["flash"] if OWN else ["flash", "flash3"])
 # single-seq (user, 2026-12-11): the single agent given the features one at a time (--sequential-features)
@@ -68,12 +74,16 @@ if CPL:
     SETUPS.update({"L6rel": "agent-driven-none-L6-ttl60-rel-rc", "L6fnxrel": "agent-driven-none-L6-fnx-ttl60-rel-imp-rc"})
     # fewer log tokens (user, 2026-12-11): L6fnxrel with claim on first edit, release when tests run, short log entries
     SETUPS["L6lean"] = "agent-driven-none-L6-fnx-ttl60-imp-coe-rot-slog-rc"
+if LOAD:
+    LEAN = "fnx-ttl60-imp-coe-rot-slog"
+    SETUPS = {"single": "sas-et-rc", "single-seq": "sas-et-seq-rc", "L0": "agent-driven-none-rc",
+              "L6": f"agent-driven-none-L6-{LEAN}-rc", "L7": f"agent-driven-none-L7-{LEAN}-rc"}
 if CTX:
-    SETUPS = {k: v + ("-cpa128k" if SCALE or CPLU else "-ctx128k") for k, v in SETUPS.items()}
+    SETUPS = {k: v + ("-cpa128k" if SCALE or CPLU or LOAD else "-ctx128k") for k, v in SETUPS.items()}
 # --sim: the concurrent teams ran on the simulated clock (runs sc01-sc05 on sep/coup, 2026-12-02): their kinds end in
 # -sim. Every setup's time is then on the dedicated-server scale: the clock's for those teams; for single and L7 (no
 # concurrency) their working time with each model call's real duration replaced by its dedicated-server latency.
-SIM = "--sim" in sys.argv or SCALE or CPL
+SIM = "--sim" in sys.argv or SCALE or CPL or LOAD
 if SIM:
     SETUPS = {k: v + ("-sim" if k in ("L0", "L1", "L6", "L6fn", "L6fnx", "L6s", "L6rel", "L6fnxrel", "L6lean") else "") for k, v in SETUPS.items()}
 sys.path.insert(0, str(ROOT))
@@ -204,7 +214,8 @@ PAIRS = [("L0", "single"), ("L6", "single"), ("L5", "single"), ("L1", "L0"), ("L
          ("L6rel", "L6"), ("L6fnxrel", "L6fnx"), ("L6fnxrel", "L6rel"), ("L6rel", "L1"), ("L6fnxrel", "L1"), ("L6rel", "single"),
          ("L6fnxrel", "single"), ("L6fnxrel", "L7"),
          ("single-seq", "single"), ("L6", "single-seq"), ("L6fnx", "single-seq"), ("L6fnxrel", "single-seq"), ("L7", "single-seq"),
-         ("L6lean", "L6fnxrel"), ("L6lean", "single"), ("L6lean", "single-seq"), ("L6lean", "L7")]
+         ("L6lean", "L6fnxrel"), ("L6lean", "single"), ("L6lean", "single-seq"), ("L6lean", "L7"),
+         ("L0", "single-seq"), ("L7", "L0")]
 paired = {}
 for (subset, name), tasks in by_task.items():
     out[f"{subset} {name}"]["solved_ci"] = [round(v, 3) for v in boot(st.mean(v) for v in tasks.values())[1:]]
@@ -218,7 +229,7 @@ for subset in SUBSETS:
         paired[f"{subset} {a}-{b}"] = {"tasks": len(ids), "diff": round(m, 3), "lo": round(lo, 3), "hi": round(hi, 3)}
 
 if "--tags" not in sys.argv and "--subsets" not in sys.argv:
-    name, pname = (("cb_cplu", "cb_cplu_paired") if CPLU else ("cb_cpl", "cb_cpl_paired") if CPL else ("cb_own", "cb_own_paired") if OWN else ("cb_ladder_ctx", "cb_ladder_paired_ctx") if CTX else
+    name, pname = (("cb_load", "cb_load_paired") if LOAD else ("cb_cplu", "cb_cplu_paired") if CPLU else ("cb_cpl", "cb_cpl_paired") if CPL else ("cb_own", "cb_own_paired") if OWN else ("cb_ladder_ctx", "cb_ladder_paired_ctx") if CTX else
                    ("cb_ladder", "cb_ladder_paired"))
     (ROOT / "analysis" / f"{name}.json").write_text(json.dumps(out, indent=1))
     (ROOT / "analysis" / f"{pname}.json").write_text(json.dumps(paired, indent=1))

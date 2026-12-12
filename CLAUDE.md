@@ -53,6 +53,11 @@ L6, as in `scripts/cb_make_cplu3_suites.py`). On 2026-12-11 it was L6fnxrel (`--
 runs remain reproducible; new suites must pass these switches.
 `--sequential-features` (user, 2026-12-11; single-seq in tables, -seq in run names): the single agent gets the features one at a
 time in one conversation, each with an equal share of `--max-turns`, instead of all at once.
+Load experiment (user, 2026-12-12; `scripts/cb_make_load_suites.py`, suites/cb-load, runs ld01-ld05, `analysis/cb_ladder.py
+--load`): heavy, medium and separable features at team sizes 2, 4, 6 (subsets cpl{,4,6}_{heavy,medium,sep}; heavy and
+separable groups matched to the medium ones by `scripts/cb_make_load_groups.py`; medium groups of 8 don't exist), setups
+single, single-seq, L0, L6 (L6lean) and L7 (the same L6 taking turns), with cb-cplu's budget (a 131k window and 100 calls
+per agent; single: 100 calls per feature).
 
 ## Cluster: Princeton CS Neuronic (Slurm)
 - Nodes: 8x NVIDIA L40 (46 GB each, PCIe, no NVLink), 512 GB RAM, 3.5 TB local SSD at `/scratch`,
