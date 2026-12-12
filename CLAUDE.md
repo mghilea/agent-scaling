@@ -46,9 +46,11 @@ Fewer log tokens (user, 2026-12-11), each its own switch: `--claim-on-edit` (-co
 intent, unless a teammate holds it; wal_intend optional), `--release-on-test` (-rot: a test command releases the agent's claims,
 replacing `--release-before-tests`), `--short-log` (-slog: compact entries, an agent's releases in a row on one line). With all
 three on top of L6fnxrel (minus `--release-before-tests`) the arm is L6lean. Old entries stay in the context (prefix cache).
-The L6 arm from 2026-12-11 on (user): enforced function locks with all three options, `--wal-level L6 --lock-grain function-only
---claim-ttl 60 --release-before-tests --shared-imports` (L6fnxrel in run names and tables, as in `scripts/cb_make_rel_suites.py`).
-Code defaults stay as they were, so earlier L6/L6fnx runs remain reproducible; new suites must pass these switches.
+The L6 arm from 2026-12-12 on (user): L6lean, `--wal-level L6 --lock-grain function-only --claim-ttl 60 --shared-imports
+--claim-on-edit --release-on-test --short-log`, called L6 in new suites and tables (L6lean in experiments that also have an older
+L6, as in `scripts/cb_make_cplu3_suites.py`). On 2026-12-11 it was L6fnxrel (`--wal-level L6 --lock-grain function-only
+--claim-ttl 60 --release-before-tests --shared-imports`: suites/cb-rel, cb-cplu2). Code defaults stay as they were, so earlier
+runs remain reproducible; new suites must pass these switches.
 `--sequential-features` (user, 2026-12-11; single-seq in tables, -seq in run names): the single agent gets the features one at a
 time in one conversation, each with an equal share of `--max-turns`, instead of all at once.
 
