@@ -60,8 +60,8 @@ Load experiment (user, 2026-12-12; `scripts/cb_make_load_suites.py`, suites/cb-l
 --load`): heavy, medium and separable features at team sizes 2, 4, 6 (subsets cpl{,4,6}_{heavy,medium,sep}; heavy and
 separable groups matched to the medium ones by `scripts/cb_make_load_groups.py`; medium groups of 8 don't exist), setups
 single, single-seq, L0, L6 (L6lean) and L7 (the same L6 taking turns), with cb-cplu's budget (a 131k window and 100 calls
-per agent; single: 100 calls per feature). L6fnxrel added on the same grid (user, 2026-12-14; `--add L6fnxrel`,
-suites/cb-load-l6fnxrel).
+per agent; single: 100 calls per feature). L6fnxrel and L6srel (L6 with `--catchup-skip-releases`) added on the
+same grid (user, 2026-12-14; `--add L6fnxrel`, `--add L6srel`: suites/cb-load-l6fnxrel, cb-load-l6srel).
 
 ## Cluster: Princeton CS Neuronic (Slurm)
 - Nodes: 8x NVIDIA L40 (46 GB each, PCIe, no NVLink), 512 GB RAM, 3.5 TB local SSD at `/scratch`,

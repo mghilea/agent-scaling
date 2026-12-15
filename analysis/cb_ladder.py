@@ -79,7 +79,9 @@ if LOAD:
     SETUPS = {"single": "sas-et-rc", "single-seq": "sas-et-seq-rc", "L0": "agent-driven-none-rc",
               "L6": f"agent-driven-none-L6-{LEAN}-rc", "L7": f"agent-driven-none-L7-{LEAN}-rc",
               # added 2026-12-14 (user; suites/cb-load-l6fnxrel): the 2026-12-11 L6 arm
-              "L6fnxrel": "agent-driven-none-L6-fnx-ttl60-rel-imp-rc"}
+              "L6fnxrel": "agent-driven-none-L6-fnx-ttl60-rel-imp-rc",
+              # added 2026-12-14 (user; suites/cb-load-l6srel): L6 with --catchup-skip-releases
+              "L6srel": f"agent-driven-none-L6-{LEAN}-srel-rc"}
 if CTX:
     SETUPS = {k: v + ("-cpa128k" if SCALE or CPLU or LOAD else "-ctx128k") for k, v in SETUPS.items()}
 # --sim: the concurrent teams ran on the simulated clock (runs sc01-sc05 on sep/coup, 2026-12-02): their kinds end in
@@ -87,7 +89,7 @@ if CTX:
 # concurrency) their working time with each model call's real duration replaced by its dedicated-server latency.
 SIM = "--sim" in sys.argv or SCALE or CPL or LOAD
 if SIM:
-    SETUPS = {k: v + ("-sim" if k in ("L0", "L1", "L6", "L6fn", "L6fnx", "L6s", "L6rel", "L6fnxrel", "L6lean") else "") for k, v in SETUPS.items()}
+    SETUPS = {k: v + ("-sim" if k in ("L0", "L1", "L6", "L6fn", "L6fnx", "L6s", "L6rel", "L6fnxrel", "L6lean", "L6srel") else "") for k, v in SETUPS.items()}
 sys.path.insert(0, str(ROOT))
 import vclock  # noqa: E402
 
@@ -217,7 +219,9 @@ PAIRS = [("L0", "single"), ("L6", "single"), ("L5", "single"), ("L1", "L0"), ("L
          ("L6fnxrel", "single"), ("L6fnxrel", "L7"),
          ("single-seq", "single"), ("L6", "single-seq"), ("L6fnx", "single-seq"), ("L6fnxrel", "single-seq"), ("L7", "single-seq"),
          ("L6lean", "L6fnxrel"), ("L6lean", "single"), ("L6lean", "single-seq"), ("L6lean", "L7"),
-         ("L0", "single-seq"), ("L7", "L0"), ("L6", "L6fnxrel"), ("L6fnxrel", "L0")]
+         ("L0", "single-seq"), ("L7", "L0"), ("L6", "L6fnxrel"), ("L6fnxrel", "L0"),
+         ("L6srel", "L6"), ("L6srel", "L6fnxrel"), ("L6srel", "L7"), ("L6srel", "L0"), ("L6srel", "single"),
+         ("L6srel", "single-seq")]
 paired = {}
 for (subset, name), tasks in by_task.items():
     out[f"{subset} {name}"]["solved_ci"] = [round(v, 3) for v in boot(st.mean(v) for v in tasks.values())[1:]]

@@ -23,8 +23,10 @@ load x size x setup x run: its tasks as three lines at once on one 2-GPU model s
 Setups added later, with the same subsets, runs and layout, each in a directory of its own (suites/cb-load-<setup>):
 - L6fnxrel (user, 2026-12-14): the 2026-12-11 L6 arm, enforced function locks, 60 s claims, release before tests
   (wal_release; test commands refused while holding claims), shared imports
+- L6srel (user, 2026-12-14): L6 with --catchup-skip-releases (unread releases don't refuse an intent or an edit)
 
     python scripts/cb_make_load_suites.py --add L6fnxrel    # writes suites/cb-load-l6fnxrel
+    python scripts/cb_make_load_suites.py --add L6srel      # writes suites/cb-load-l6srel
 """
 import json
 import sys
@@ -45,6 +47,7 @@ SETUPS = {
 EXTRA = {
     "L6fnxrel": lambda n: (f"{TEAM} --wal-level L6 --lock-grain function-only --claim-ttl 60 --release-before-tests "
                            f"--shared-imports {SIM}"),
+    "L6srel": lambda n: f"{TEAM} --wal-level L6 {LEAN} --catchup-skip-releases {SIM}",
 }
 if ADD:
     SETUPS = {ADD: EXTRA[ADD]}
