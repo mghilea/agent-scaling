@@ -46,6 +46,9 @@ Fewer log tokens (user, 2026-12-11), each its own switch: `--claim-on-edit` (-co
 intent, unless a teammate holds it; wal_intend optional), `--release-on-test` (-rot: a test command releases the agent's claims,
 replacing `--release-before-tests`), `--short-log` (-slog: compact entries, an agent's releases in a row on one line). With all
 three on top of L6fnxrel (minus `--release-before-tests`) the arm is L6lean. Old entries stay in the context (prefix cache).
+`--catchup-skip-releases` (-srel; user, 2026-12-14): at L4/L6/L7, unread releases don't refuse an intent or an edit (they
+are shown at the agent's next read); with `--release-on-test` every test run's releases, the agent's own included, refused
+its next edit.
 The L6 arm from 2026-12-12 on (user): L6lean, `--wal-level L6 --lock-grain function-only --claim-ttl 60 --shared-imports
 --claim-on-edit --release-on-test --short-log`, called L6 in new suites and tables (L6lean in experiments that also have an older
 L6, as in `scripts/cb_make_cplu3_suites.py`). On 2026-12-11 it was L6fnxrel (`--wal-level L6 --lock-grain function-only
@@ -57,7 +60,8 @@ Load experiment (user, 2026-12-12; `scripts/cb_make_load_suites.py`, suites/cb-l
 --load`): heavy, medium and separable features at team sizes 2, 4, 6 (subsets cpl{,4,6}_{heavy,medium,sep}; heavy and
 separable groups matched to the medium ones by `scripts/cb_make_load_groups.py`; medium groups of 8 don't exist), setups
 single, single-seq, L0, L6 (L6lean) and L7 (the same L6 taking turns), with cb-cplu's budget (a 131k window and 100 calls
-per agent; single: 100 calls per feature).
+per agent; single: 100 calls per feature). L6fnxrel added on the same grid (user, 2026-12-14; `--add L6fnxrel`,
+suites/cb-load-l6fnxrel).
 
 ## Cluster: Princeton CS Neuronic (Slurm)
 - Nodes: 8x NVIDIA L40 (46 GB each, PCIe, no NVLink), 512 GB RAM, 3.5 TB local SSD at `/scratch`,

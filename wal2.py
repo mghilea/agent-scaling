@@ -149,6 +149,10 @@ class Log:
         self._unmade = {}              # agent -> {Action.key: refused change it hasn't made since} (see commit)
         self.short = False             # compact entry lines (cooperbench --short-log; set by the team)
         self.auto_claim = False        # an edit claims what it changes (cooperbench --claim-on-edit; set by the team)
+        self.skip_releases = False     # releases don't count as unread for the catch-up rules (read_before_post,
+                                       # read_before_write): a release changes nothing, and the conflict check reads
+                                       # the open claims themselves (cooperbench --catchup-skip-releases; set by the team)
+        self.pending = {}              # agent -> releases passed over that way, shown at its next read or catch-up
         self.finishing = False         # the task was marked complete while teammates held claims: no new intents,
                                        # and only writes an agent has claimed (set by the team, see appworld_team.py)
         self.path = Path(path)
@@ -166,10 +170,14 @@ class Log:
     def _append(self, agent, kind, **data):
         e = {"id": len(self.entries) + 1, "t": round(now() - self.t0, 2), "agent": agent, "kind": kind, **data}
         shown = self.shown.get(agent, ())
-        caught_up = all(x["id"] in shown for x in self.entries[self.seen[agent]:])
+        unseen = self.entries[self.seen[agent]:]
+        caught_up = all(x["id"] in shown or (self.skip_releases and x["kind"] == "release") for x in unseen)
         self.entries.append(e)
         self._write(e)
         if caught_up and agent:
+            if self.skip_releases:  # releases passed over: still shown at the agent's next read
+                self.pending.setdefault(agent, []).extend(x for x in unseen
+                                                          if x["kind"] == "release" and x["id"] not in shown)
             self.seen[agent] = e["id"]
             self.shown.pop(agent, None)
         elif agent and "relevant_catchup" in self.rules:
@@ -246,9 +254,22 @@ class Log:
 
     def catch_up(self, me):
         shown = self.shown.pop(me, ())
-        unseen = [e for e in self.entries[self.seen[me]:] if e["id"] not in shown]
+        unseen = self.pending.pop(me, []) + [e for e in self.entries[self.seen[me]:] if e["id"] not in shown]
         self.seen[me] = len(self.entries)
         return self.lines(unseen), len(unseen)
+
+    def _must_catch_up(self, me, at, call=None):
+        """read_before_post, read_before_write: whether the agent has unread entries that block it; with skip_releases,
+        unread releases don't (an event notes the ones passed over)."""
+        if not self.skip_releases:
+            return True
+        shown = self.shown.get(me, ())
+        unseen = [e for e in self.entries[self.seen[me]:] if e["id"] not in shown]
+        if any(e["kind"] != "release" for e in unseen):
+            return True
+        if unseen:
+            self.event(me, "wal_release_skip", at=at, n=len(unseen), **({"call": call} if call else {}))
+        return False
 
     def _unseen_relevant(self, me, targets):
         """L3, L5: unread entries relevant to any of targets [(app, api, path, ids)], not shown to the agent yet."""
@@ -361,6 +382,7 @@ class Log:
                 text, n = self.lines(self.entries), len(self.entries)
                 self.seen[me] = len(self.entries)
                 self.shown.pop(me, None)
+                self.pending.pop(me, None)
             else:
                 text, n = self.catch_up(me)
         self.event(me, "wal_read", n=n, whole=bool(all))
@@ -412,7 +434,7 @@ class Log:
                 self.event(me, "wal_refused", rule="finishing", at="post")
                 return ("[WAL] Not posted: a teammate has marked the task complete. No new intents now: finish the "
                         "changes you already claimed, then stop.")
-            if "read_before_post" in self.rules:
+            if "read_before_post" in self.rules and self._must_catch_up(me, "post"):
                 unseen, n = self.catch_up(me)
                 if n:
                     self.event(me, "wal_refused", rule="read_before_post", unseen=n)
@@ -554,7 +576,7 @@ class Log:
                         if action.ids else f"{action.app}.{action.api}")
                 raise Refused(f"[WAL] Refused: your current intent doesn't claim {need}. Post an intent with "
                               "wal_intend that claims it, then make the change. Nothing was changed.")
-            if "read_before_write" in self.rules:
+            if "read_before_write" in self.rules and self._must_catch_up(me, "write", action.call):
                 unseen, n = self.catch_up(me)
                 if n:
                     self.event(me, "wal_refused", rule="read_before_write", call=action.call, unseen=n)
@@ -681,7 +703,8 @@ class Log:
                 "wal_delivered": kinds["wal_delivered"],
                 **{f"wal_released_{r}": releases[r] for r in ("stopped", "expired", "completed", "abandoned", "released",
                                                               "tests")},
-                **({"wal_autoclaims": kinds["wal_autoclaim"]} if self.auto_claim else {})}
+                **({"wal_autoclaims": kinds["wal_autoclaim"]} if self.auto_claim else {}),
+                **({"wal_release_skips": kinds["wal_release_skip"]} if self.skip_releases else {})}
 
 
 def team_concurrency(events, logged, accepted):

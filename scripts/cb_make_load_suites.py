@@ -19,15 +19,19 @@ load x size x setup x run: its tasks as three lines at once on one 2-GPU model s
 
     python scripts/cb_make_load_suites.py     # writes suites/cb-load/*.txt and jobs.tsv (submission order: by run)
     DIR=suites/cb-load bash scripts/cb_submit_own.sh
+
+Setups added later, with the same subsets, runs and layout, each in a directory of its own (suites/cb-load-<setup>):
+- L6fnxrel (user, 2026-12-14): the 2026-12-11 L6 arm, enforced function locks, 60 s claims, release before tests
+  (wal_release; test commands refused while holding claims), shared imports
+
+    python scripts/cb_make_load_suites.py --add L6fnxrel    # writes suites/cb-load-l6fnxrel
 """
 import json
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-out = ROOT / "suites" / "cb-load"
-out.mkdir(parents=True, exist_ok=True)
-for f in out.glob("*"):
-    f.unlink()
+ADD = sys.argv[sys.argv.index("--add") + 1] if "--add" in sys.argv else None
 SIM = "--sim-clock --sim-latency 0.06,8221,142.9"
 TEAM = "--topology agent-driven --comm none"
 LEAN = ("--lock-grain function-only --claim-ttl 60 --shared-imports --claim-on-edit --release-on-test --short-log")
@@ -38,6 +42,16 @@ SETUPS = {
     "L6": lambda n: f"{TEAM} --wal-level L6 {LEAN} {SIM}",
     "L7": lambda n: f"{TEAM} --wal-level L7 {LEAN}",
 }
+EXTRA = {
+    "L6fnxrel": lambda n: (f"{TEAM} --wal-level L6 --lock-grain function-only --claim-ttl 60 --release-before-tests "
+                           f"--shared-imports {SIM}"),
+}
+if ADD:
+    SETUPS = {ADD: EXTRA[ADD]}
+out = ROOT / "suites" / (f"cb-load-{ADD.lower()}" if ADD else "cb-load")
+out.mkdir(parents=True, exist_ok=True)
+for f in out.glob("*"):
+    f.unlink()
 LOADS = {"heavy": "h", "medium": "m", "sep": "s"}
 SIZES = {2: ("cpl", "06:00:00"), 4: ("cpl4", "08:00:00"), 6: ("cpl6", "10:00:00")}
 

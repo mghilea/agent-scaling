@@ -41,6 +41,10 @@ Options (user, 2026-12-11), each its own switch, to cut the log's token cost:
   instead of refusing the command (--release-before-tests) until it calls wal_release; no wal_release tool;
 - short_log (--short-log): compact log entries (wal2.Log.lines): targets without "repo.edit", plans cut at 120
   characters, edits without the tool name and "-> done", an agent's releases in a row on one line.
+- skip_releases (--catchup-skip-releases; user, 2026-12-14): at levels with catch-up on every entry (L4, L6, L7),
+  unread releases don't refuse an intent or an edit (wal2.Log.skip_releases): a release changes nothing, and the
+  conflict check reads the open claims themselves. The agent still sees them at its next wal_read or catch-up. (With
+  --release-on-test, every test run's releases, the agent's own included, used to refuse its next edit.)
 
 The work ends when every agent has stopped (replied without a tool call, or run out of turns), or at the time limit.
 It is scored on the final repository: every feature's hidden tests (cooperbench_bench.score_features). The task counts
@@ -92,6 +96,8 @@ CATCH_UP = ("Posting an intent, and making an edit, are refused while the WAL ha
 CATCH_UP_REL = ("Posting an intent, and making an edit, are refused while the WAL has entries you haven't read about the "
                 "same files (teammates' intents and edits); you are then shown them. Other new entries are shown only "
                 "when you call wal_read.")
+CATCH_UP_SKIP = ("Posting an intent, and making an edit, are refused while the WAL has entries you haven't read (other "
+                 "than releases of claims); you are then shown them.")
 CONFLICT = ("An intent or an edit is also refused if a teammate holds an open claim on the same file. wal_wait(files) "
             "waits until none of those files is claimed by a teammate (up to 10 minutes), so you can claim them then.")
 SUBSCRIBED = ("The WAL shows you what concerns you. Posting an intent, and making an edit, are refused while the WAL has "
@@ -225,7 +231,7 @@ def _multi_schema(schema, task):
 
 
 def wal_text(level, claim_ttl=CLAIM_TTL, grain="file", release=False, imports=False, auto_claim=False,
-             release_on_test=False):
+             release_on_test=False, skip_releases=False):
     if level not in RULES:
         raise ValueError(f"CooperBench teams have WAL levels {', '.join(RULES)}, not {level}")
     rules = RULES[level]
@@ -233,6 +239,8 @@ def wal_text(level, claim_ttl=CLAIM_TTL, grain="file", release=False, imports=Fa
         rules = rules.replace(CLAIM, CLAIM_FN).replace(CONFLICT, CONFLICT_FN)
     if grain == "function-only":
         rules = rules.replace(CLAIM, CLAIM_FNX).replace(CONFLICT, CONFLICT_FNX)
+    if skip_releases:
+        rules = rules.replace(CATCH_UP, CATCH_UP_SKIP)
     if level != "L1":
         rules += " A refused edit returns a message that says why; nothing is changed."
     text = {"function": WAL_TEXT_FN, "function-only": WAL_TEXT_FNX}.get(grain, WAL_TEXT)
@@ -302,8 +310,9 @@ def _schema(name, description, params, required):
 class Team:
     def __init__(self, task, make_agent, run_dir, level=None, claim_ttl=CLAIM_TTL, max_turns=100, sequential=False,
                  reverse=False, latency=None, grain="file", release_tests=False, shared_imports=False,
-                 claim_on_edit=False, release_on_test=False, short_log=False):
+                 claim_on_edit=False, release_on_test=False, short_log=False, skip_releases=False):
         self.t0 = wal2.now()
+        self.skip_releases = skip_releases
         self.release_tests, self.imports = release_tests, shared_imports
         self.claim_on_edit, self.release_on_test, self.short_log = claim_on_edit, release_on_test, short_log
         # simulated clock: a wal_wait blocked on a teammate's claim wakes when the claim expires, not only at a
@@ -358,6 +367,8 @@ class Team:
             raise ValueError("--release-on-test releases claims itself: it replaces --release-before-tests")
         if self.short_log and not level:
             raise ValueError("--short-log needs a WAL level")
+        if self.skip_releases and level not in ("L4", "L6"):  # L7 runs as L6
+            raise ValueError("--catchup-skip-releases is for the levels with catch-up on every entry (L4, L6, L7)")
         adapter = RegionAdapter(self) if self.fn else FileAdapter()
         self.log = (wal2.Log(level, adapter, self.wal_path, self.lock, self.event, t0=self.t0, claim_ttl=claim_ttl)
                     if level else None)
@@ -373,9 +384,10 @@ class Team:
                                                                   "posts an intent without it, runs tests or stops")
         if self.log:
             self.log.short, self.log.auto_claim = self.short_log, self.claim_on_edit
+            self.log.skip_releases = self.skip_releases
         channels = NO_CHANNELS if not level else NO_CHANNELS_WAL + "\n\n" + wal_text(
             level, claim_ttl, self.grain, release=self.release_tests, imports=self.imports,
-            auto_claim=self.claim_on_edit, release_on_test=self.release_on_test)
+            auto_claim=self.claim_on_edit, release_on_test=self.release_on_test, skip_releases=self.skip_releases)
         self.agents = {}
         for me in self.ids:
             tools = {"execute_bash": (lambda command, repo=None, me=me: self.bash(me, command, repo),
@@ -990,6 +1002,6 @@ class Team:
 
 def run(task, make_agent, run_dir, level=None, claim_ttl=CLAIM_TTL, max_turns=100, sequential=False, reverse=False,
         latency=None, grain="file", release_tests=False, shared_imports=False, claim_on_edit=False,
-        release_on_test=False, short_log=False):
+        release_on_test=False, short_log=False, skip_releases=False):
     return Team(task, make_agent, run_dir, level, claim_ttl, max_turns, sequential, reverse, latency, grain,
-                release_tests, shared_imports, claim_on_edit, release_on_test, short_log).run()
+                release_tests, shared_imports, claim_on_edit, release_on_test, short_log, skip_releases).run()

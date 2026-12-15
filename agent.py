@@ -613,6 +613,9 @@ def main():
                     help="cooperbench teams with a WAL: compact log entries (targets without repo.edit, plans cut at 120 "
                          "characters, edits without the tool name, an agent's releases in a row on one line). Run "
                          "names: -slog")
+    ap.add_argument("--catchup-skip-releases", action="store_true",
+                    help="cooperbench teams at L4, L6 or L7: unread releases of claims don't refuse an intent or an edit "
+                         "(the agent sees them at its next read); user, 2026-12-14. Run names: -srel")
     ap.add_argument("--team-complete", default="all", choices=["all", "first"],
                     help="appworld teams: all (default since 2026-11-17): the task ends once every agent has called "
                          "complete_task (or stopped), with the answer most gave; first: the first call ends it (earlier runs)")
@@ -695,6 +698,8 @@ def main():
         sys.exit("--release-on-test replaces --release-before-tests: use one")
     if args.short_log and not (cb and args.wal_level):
         sys.exit("--short-log is for CooperBench teams with a WAL level")
+    if args.catchup_skip_releases and not (cb and args.wal_level in ("L4", "L6", "L7")):
+        sys.exit("--catchup-skip-releases is for CooperBench teams at L4, L6 or L7 (catch-up on every entry)")
     if args.shared_imports and args.lock_grain == "file":
         sys.exit("--shared-imports goes with --lock-grain function or function-only")
     if args.lock_grain != "file" and not (cb and args.wal_level in ("L2", "L3", "L4", "L5", "L6", "L6s", "L7")):
@@ -767,7 +772,7 @@ def main():
     topo_name += f"-ttl{args.claim_ttl}" if cb and args.wal_level and args.claim_ttl != 600 else ""  # cooperbench only: AppWorld runs keep their names
     topo_name += ("-rel" if args.release_before_tests else "") + ("-imp" if args.shared_imports else "")
     topo_name += ("-coe" if args.claim_on_edit else "") + ("-rot" if args.release_on_test else "") + \
-        ("-slog" if args.short_log else "")
+        ("-slog" if args.short_log else "") + ("-srel" if args.catchup_skip_releases else "")
     topo_name += "-cfirst" if aw and driven and args.team_complete == "first" else ""
     kind = "ask" if args.ask else ("sas" if not multi else topo_name) + ("-et" if cb and not multi and args.edit_tools else "") + \
         ("-seq" if args.sequential_features else "") + \
@@ -829,7 +834,7 @@ def main():
                                          if args.sim_clock else None, grain=args.lock_grain,
                                          release_tests=args.release_before_tests, shared_imports=args.shared_imports,
                                          claim_on_edit=args.claim_on_edit, release_on_test=args.release_on_test,
-                                         short_log=args.short_log)
+                                         short_log=args.short_log, skip_releases=args.catchup_skip_releases)
             elif driven:
                 r = agent_driven.run(t["question"], make_agent, args.agents, args.comm, log_message, seed=t["id"],
                                      coordinate=args.coordinate, browsecomp=bool(bc), split=args.split,

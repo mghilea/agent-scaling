@@ -77,7 +77,9 @@ if CPL:
 if LOAD:
     LEAN = "fnx-ttl60-imp-coe-rot-slog"
     SETUPS = {"single": "sas-et-rc", "single-seq": "sas-et-seq-rc", "L0": "agent-driven-none-rc",
-              "L6": f"agent-driven-none-L6-{LEAN}-rc", "L7": f"agent-driven-none-L7-{LEAN}-rc"}
+              "L6": f"agent-driven-none-L6-{LEAN}-rc", "L7": f"agent-driven-none-L7-{LEAN}-rc",
+              # added 2026-12-14 (user; suites/cb-load-l6fnxrel): the 2026-12-11 L6 arm
+              "L6fnxrel": "agent-driven-none-L6-fnx-ttl60-rel-imp-rc"}
 if CTX:
     SETUPS = {k: v + ("-cpa128k" if SCALE or CPLU or LOAD else "-ctx128k") for k, v in SETUPS.items()}
 # --sim: the concurrent teams ran on the simulated clock (runs sc01-sc05 on sep/coup, 2026-12-02): their kinds end in
@@ -215,7 +217,7 @@ PAIRS = [("L0", "single"), ("L6", "single"), ("L5", "single"), ("L1", "L0"), ("L
          ("L6fnxrel", "single"), ("L6fnxrel", "L7"),
          ("single-seq", "single"), ("L6", "single-seq"), ("L6fnx", "single-seq"), ("L6fnxrel", "single-seq"), ("L7", "single-seq"),
          ("L6lean", "L6fnxrel"), ("L6lean", "single"), ("L6lean", "single-seq"), ("L6lean", "L7"),
-         ("L0", "single-seq"), ("L7", "L0")]
+         ("L0", "single-seq"), ("L7", "L0"), ("L6", "L6fnxrel"), ("L6fnxrel", "L0")]
 paired = {}
 for (subset, name), tasks in by_task.items():
     out[f"{subset} {name}"]["solved_ci"] = [round(v, 3) for v in boot(st.mean(v) for v in tasks.values())[1:]]
