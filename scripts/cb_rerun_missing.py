@@ -3,7 +3,8 @@
 For each job name, reads its suite file (one agent.py command line per part), finds the tasks of each part (the
 subset's order, --offset/--limit) that have no result yet under that run kind and tag, and writes a new suite file
 whose lines are the same commands plus --only <missing ids>, with a jobs.tsv line copied from the original (named
-<name>-<suffix>). A task that errored before its agents started (its image couldn't be unpacked) counts as missing.
+<name>-<suffix>). A task that errored before its agents started (its image couldn't be unpacked) counts as missing,
+and so does one that failed because the disk was full (OSError Errno 28: no agents ran, nothing was scored).
 analysis/cb_ladder.py then reads the new runs with the old ones (same kind and tag).
 
     python scripts/cb_rerun_missing.py --suite suites/cb-load-l6srel --out suites/cb-load-rerun \
@@ -20,6 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 INFRA = ("error: CalledProcessError: Command '['apptainer'", "error: RuntimeError: building ")  # as in cb_ladder.py
+REDO = INFRA + ("error: OSError: [Errno 28]",)  # also rerun: the home quota was full (2026-12-15)
 
 
 def subset_ids(subset):
@@ -37,7 +39,7 @@ def done_ids(kind, subset, tag):
         res = Path(d, "results.jsonl")
         for line in (open(res) if res.exists() else []):
             r = json.loads(line)
-            if not str(r["stop"]).startswith(INFRA):
+            if not str(r["stop"]).startswith(REDO):
                 done.add(r["id"])
     return done
 
