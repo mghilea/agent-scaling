@@ -96,6 +96,8 @@ def actions(conv, toks, events, agent):
 
 def task_split(d, r):
     tr = json.load(open(d / "traces" / f"{r['id']}.json"))
+    if not isinstance(tr, dict) or not r.get("comm"):  # no team ran (e.g. the disk was full, 2026-12-15)
+        raise ValueError("no team trace")
     ev, toks, conv = tr["events"], tr.get("call_tokens") or {}, tr.get("conversations") or {}
     lat = vclock.Latency()
     per, skipped = {}, 0
