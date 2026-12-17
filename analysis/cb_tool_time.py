@@ -16,8 +16,9 @@ Per setup and cell, per task:
   minutes over all agents; broad: share of test runs naming no test file or test (a whole suite or directory)
 - other_bash, other_bash_s, other_bash_min: the same for the other commands; edit_min: edits; wal_min: the log's tools
   (wal_wait included); refused_tests: test commands refused while holding claims (they take ~0 s)
-- crit_*: the same minutes for the agent that finished last, which sets the task's time (crit_model_min: its model calls),
-  over the crit_tasks tasks whose last agent was matched
+- crit_*: the same minutes for the agent that finished last, which sets the task's time (crit_model_min: its model calls
+  at dedicated-server latency; crit_edit_wal_min: edits and log tools; crit_wait_min: wal_wait), over the crit_tasks
+  tasks whose last agent was matched. Teams that take turns (L7, real clock; actions_real) sum every agent's turn.
 Only ids and numbers are printed (CooperBench's dataset license is unknown).
 """
 import json
@@ -42,6 +43,42 @@ EXPECT = {"execute_bash": {"bash", "wal_refused"}, "replace_in_file": {"edit", "
           "write_file": {"edit", "wal_refused"}, "delete_file": {"edit", "wal_refused"},
           "wal_intend": {"wal_intend", "wal_refused"}, "wal_read": {"wal_read"}, "wal_wait": {"wal_wait"},
           "wal_release": {"wal_release"}}  # the events a tool's action logs; any other name is an unknown tool
+
+
+PRIMARY = set().union(*EXPECT.values())
+
+
+def actions_real(conv, secs, events, agent):
+    """actions() for a team on the real clock (L7, agents taking turns): an action's event is logged when it ends, so a
+    call lasts from the end of the agent's previous action (or its start) to its own event, less the real seconds of
+    the model calls in between. Each action logs one event of a PRIMARY kind (others ride along in the same action)."""
+    results = {m.get("tool_call_id"): str(m.get("content", "")) for m in conv if m.get("role") == "tool"}
+    asst = [m for m in conv if m.get("role") == "assistant"]
+    mine = sorted((e for e in events if e.get("agent") == agent), key=lambda e: e["seq"])
+    acts = [e for e in mine if e["kind"] in PRIMARY]
+    start = next((e["t"] for e in mine if e["kind"] == "active"), None)
+    if start is None or len(secs) < len(asst):
+        return None
+    out, j, prev, prev_turn = [], 0, start, -1
+    for turn, m in enumerate(asst):
+        for c in m.get("tool_calls") or []:
+            name = c.get("function", {}).get("name", "")
+            res = results.get(c.get("id"), "")
+            if name not in EXPECT or (res.startswith("[error]") and not res.startswith(RAN_ERRORS)):
+                continue
+            if j < len(acts) and acts[j]["kind"] in EXPECT[name]:
+                try:
+                    cmd = json.loads(c["function"].get("arguments") or "{}").get("command", "") if name == "execute_bash" else ""
+                except (ValueError, AttributeError):
+                    cmd = ""
+                d = acts[j]["t"] - prev - sum(secs[prev_turn + 1:turn + 1])
+                if d < -1.0:
+                    return None
+                out.append((name, cmd, max(0.0, d), res.startswith(REFUSED_TEST)))
+                prev, prev_turn, j = acts[j]["t"], turn, j + 1
+            elif name == "execute_bash":
+                return None
+    return out if j == len(acts) else None
 
 
 def actions(conv, toks, events, agent):
@@ -99,12 +136,18 @@ def task_split(d, r):
     if not isinstance(tr, dict) or not r.get("comm"):  # no team ran (e.g. the disk was full, 2026-12-15)
         raise ValueError("no team trace")
     ev, toks, conv = tr["events"], tr.get("call_tokens") or {}, tr.get("conversations") or {}
+    sim = bool(r["comm"].get("sim_clock"))
+    waited = defaultdict(float)
+    for e in ev:
+        if e["kind"] == "wal_wait":
+            waited[e.get("agent")] += e.get("waited", 0.0)
     lat = vclock.Latency()
     per, skipped = {}, 0
     ends = {a: next((e["t"] for e in reversed(ev) if e.get("agent") == a and e["kind"] == "idle"), 0) for a in conv}
     last = max(ends, key=ends.get) if ends else None
     for a in sorted(conv):
-        acts = actions(conv[a], toks.get(a, []), ev, a)
+        acts = (actions(conv[a], toks.get(a, []), ev, a) if sim else
+                actions_real(conv[a], (tr.get("call_seconds") or {}).get(a, []), ev, a))
         if acts is None:
             skipped += 1
             continue
@@ -112,9 +155,23 @@ def task_split(d, r):
         other = [s for n, c, s, ref in acts if n == "execute_bash" and not ref and not ts.is_test(c)]
         per[a] = {"tests": [s for s, _ in tests], "broad": sum(not TARGETED.search(c) for _, c in tests),
                   "other": other, "edit": sum(s for n, _, s, _ in acts if n in EDITS),
-                  "wal": sum(s for n, _, s, _ in acts if n.startswith("wal_")),
+                  # waiting: the wal_wait events' own seconds (on the simulated clock a wait can be stamped at its
+                  # end, which puts its time on the call before); the rest of the log tools' time is "wal"
+                  "wal": max(0.0, sum(s for n, _, s, _ in acts if n.startswith("wal_")) - waited.get(a, 0.0)),
+                  "wait": waited.get(a, 0.0),
                   "refused_tests": sum(ref for *_, ref in acts), "last": a == last,
                   "model": sum(lat(a, p, c) for p, c in toks.get(a, []))}
+    if not sim:  # agents one at a time: the task's time is every agent's turn, so the "last agent" is all of them
+        if skipped:
+            for a in per.values():
+                a["last"] = False
+        else:
+            whole = {"last": True, "tests": [x for a in per.values() for x in a["tests"]]}
+            for k in ("other",):
+                whole[k] = [x for a in per.values() for x in a[k]]
+            for k in ("broad", "edit", "wal", "wait", "refused_tests", "model"):
+                whole[k] = sum(a[k] for a in per.values())
+            per = {**{a: {**v, "last": False} for a, v in per.items()}, "_all": whole}
     return per, skipped
 
 
@@ -122,7 +179,7 @@ def main():
     table = {}
     for subset in ts.SUBSETS:
         for setup, kind in ts.SETUPS.items():
-            if not kind.endswith("-sim"):
+            if kind.startswith("sas-"):  # single agents: their traces don't time each call
                 continue
             rows, skipped, agents = [], 0, 0
             for tag in ts.TAGS:
@@ -133,17 +190,19 @@ def main():
                         print(f"skip {subset} {setup} {tag} {r['id'][:40]}: {type(e).__name__}", file=sys.stderr)
                         continue
                     skipped += sk
-                    agents += sk + len(per)
+                    agents += sk + len([a for a in per if a != "_all"])
                     if per:
                         rows.append(per)
             if not rows:
                 continue
+            rows_all = rows
+            rows = [{a: v for a, v in p.items() if a != "_all"} for p in rows_all]
             tests = [s for p in rows for a in p.values() for s in a["tests"]]
             other = [s for p in rows for a in p.values() for s in a["other"]]
             n = len(rows)
             tot = lambda k: sum((len(a[k]) if isinstance(a[k], list) else a[k]) for p in rows for a in p.values()) / n
             mins = lambda k: sum((sum(a[k]) if isinstance(a[k], list) else a[k]) for p in rows for a in p.values()) / n / 60
-            crit = [a for p in rows for a in p.values() if a["last"]]  # tasks whose last agent was matched
+            crit = [a for p in rows_all for a in p.values() if a["last"]]  # tasks whose last agent was matched
             cm = lambda k: st.mean((sum(c[k]) if isinstance(c[k], list) else c[k]) for c in crit) / 60
             row = {"tasks": n, "skipped_agents": f"{skipped}/{agents}", "crit_tasks": len(crit),
                    "tests": round(tot("tests"), 1), "test_s": round(st.mean(tests), 1) if tests else None,
@@ -155,7 +214,8 @@ def main():
                    "refused_tests": round(tot("refused_tests"), 1),
                    "crit_tests": round(st.mean(len(c["tests"]) for c in crit), 1),
                    "crit_test_min": round(cm("tests"), 2), "crit_other_bash_min": round(cm("other"), 2),
-                   "crit_edit_wal_min": round(cm("edit") + cm("wal"), 2), "crit_model_min": round(cm("model"), 2)}
+                   "crit_edit_wal_min": round(cm("edit") + cm("wal"), 2), "crit_wait_min": round(cm("wait"), 2),
+                   "crit_model_min": round(cm("model"), 2)}
             table[f"{subset} {setup}"] = row
             print(f"{subset:12s} {setup:9s} " + " ".join(f"{k}={v}" for k, v in row.items()), flush=True)
     if ts.LIMIT is None:
