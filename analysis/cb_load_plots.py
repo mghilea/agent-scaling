@@ -85,7 +85,7 @@ def main():
     fig.text(0.01, 0.925, "CooperBench load experiment, gpt-oss-120b, 5 runs per point (30 tasks at 2 and 4 agents, 18 "
              "at 6). Each line joins one task type's setups in order of " + ("tokens." if a.x == "tokens" else "time."),
              fontsize=9.5, color=INK2, va="top")
-    fig.tight_layout(rect=(0, 0.07, 1, 0.9))
+    fig.tight_layout(rect=(0, 0.07, 1, 0.94))
     out = ROOT / "analysis" / "figures" / f"cb_load_features_vs_{a.x}.png"
     out.parent.mkdir(exist_ok=True)
     fig.savefig(out, dpi=200, facecolor=SURFACE)
@@ -128,7 +128,7 @@ def scaling(setups):
     fig.text(0.01, 0.97, "Time per task as features and agents are added", fontsize=13, color=INK, va="top")
     fig.text(0.01, 0.925, "CooperBench load experiment, gpt-oss-120b, 5 runs per point. Teams have one agent per "
              "feature; single and single-seq do the same tasks alone.", fontsize=9.5, color=INK2, va="top")
-    fig.tight_layout(rect=(0, 0.02, 1, 0.9))
+    fig.tight_layout(rect=(0, 0.02, 1, 0.94))
     out = ROOT / "analysis" / "figures" / "cb_load_minutes_by_size.png"
     out.parent.mkdir(exist_ok=True)
     fig.savefig(out, dpi=200, facecolor=SURFACE)
@@ -176,11 +176,10 @@ def conflicts(setups):
                 ax.spines[side].set_visible(False)
             ax.tick_params(length=0)
         axes[i][0].set_ylabel(ylabel.split(" (")[0])
-        axes[i][0].text(0.0, 1.13, ylabel, transform=axes[i][0].transAxes, fontsize=10, color=INK2)
     fig.text(0.01, 0.985, "Conflicts between teammates as the team grows", fontsize=13, color=INK, va="top")
     fig.text(0.01, 0.955, "CooperBench load experiment, gpt-oss-120b, 5 runs per point. Separable tasks have none (each "
              "agent has its own codebase). L7: the L6 log's agents taking turns.", fontsize=9.5, color=INK2, va="top")
-    fig.tight_layout(rect=(0, 0, 1, 0.92), h_pad=3.5)
+    fig.tight_layout(rect=(0, 0, 1, 0.95), h_pad=2.5)
     out = ROOT / "analysis" / "figures" / "cb_load_conflicts.png"
     out.parent.mkdir(exist_ok=True)
     fig.savefig(out, dpi=200, facecolor=SURFACE)
@@ -228,13 +227,10 @@ def breakdown(setups):
             ax.tick_params(length=0)
         axes[i][0].set_ylabel("Minutes")
     handles = [matplotlib.patches.Patch(facecolor=c, hatch=h, edgecolor=SURFACE, label=lab) for _, lab, c, h in parts]
-    fig.legend(handles=handles, loc="upper left", bbox_to_anchor=(0.01, 0.935), ncol=len(parts), frameon=False,
+    fig.legend(handles=handles, loc="upper left", bbox_to_anchor=(0.01, 0.97), ncol=len(parts), frameon=False,
                fontsize=10, handlelength=1.6, columnspacing=1.6)
     fig.text(0.01, 0.985, "Where a task's time goes", fontsize=13, color=INK, va="top")
-    fig.text(0.01, 0.96, "The agent that finished last for teams working at once (L0, L6...); every agent's turn for L7; "
-             "the one agent for single and single-seq. Model calls at dedicated-server latency, commands at their real "
-             "duration.", fontsize=9.5, color=INK2, va="top")
-    fig.tight_layout(rect=(0, 0, 1, 0.91))
+    fig.tight_layout(rect=(0, 0, 1, 0.94))
     out = ROOT / "analysis" / "figures" / "cb_load_time_breakdown.png"
     out.parent.mkdir(exist_ok=True)
     fig.savefig(out, dpi=200, facecolor=SURFACE)
