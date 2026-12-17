@@ -82,9 +82,6 @@ def main():
                frameon=False, fontsize=10, handlelength=1.8, columnspacing=1.6)
     what = "tokens" if a.x == "tokens" else "time"
     fig.text(0.01, 0.97, f"Features passed vs {what} per task, by team size", fontsize=13, color=INK, va="top")
-    fig.text(0.01, 0.925, "CooperBench load experiment, gpt-oss-120b, 5 runs per point (30 tasks at 2 and 4 agents, 18 "
-             "at 6). Each line joins one task type's setups in order of " + ("tokens." if a.x == "tokens" else "time."),
-             fontsize=9.5, color=INK2, va="top")
     fig.tight_layout(rect=(0, 0.07, 1, 0.94))
     out = ROOT / "analysis" / "figures" / f"cb_load_features_vs_{a.x}.png"
     out.parent.mkdir(exist_ok=True)
@@ -126,8 +123,6 @@ def scaling(setups):
     axes[0].set_ylabel("Minutes per task (dedicated-server scale)")
     axes[0].set_ylim(0, ymax * 1.08)
     fig.text(0.01, 0.97, "Time per task as features and agents are added", fontsize=13, color=INK, va="top")
-    fig.text(0.01, 0.925, "CooperBench load experiment, gpt-oss-120b, 5 runs per point. Teams have one agent per "
-             "feature; single and single-seq do the same tasks alone.", fontsize=9.5, color=INK2, va="top")
     fig.tight_layout(rect=(0, 0.02, 1, 0.94))
     out = ROOT / "analysis" / "figures" / "cb_load_minutes_by_size.png"
     out.parent.mkdir(exist_ok=True)
@@ -177,8 +172,6 @@ def conflicts(setups):
             ax.tick_params(length=0)
         axes[i][0].set_ylabel(ylabel.split(" (")[0])
     fig.text(0.01, 0.985, "Conflicts between teammates as the team grows", fontsize=13, color=INK, va="top")
-    fig.text(0.01, 0.955, "CooperBench load experiment, gpt-oss-120b, 5 runs per point. Separable tasks have none (each "
-             "agent has its own codebase). L7: the L6 log's agents taking turns.", fontsize=9.5, color=INK2, va="top")
     fig.tight_layout(rect=(0, 0, 1, 0.95), h_pad=2.5)
     out = ROOT / "analysis" / "figures" / "cb_load_conflicts.png"
     out.parent.mkdir(exist_ok=True)
